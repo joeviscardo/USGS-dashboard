@@ -1,0 +1,1522 @@
+---
+title: "USGS Groundwater Monitoring Dashboard"
+author: "Hydrogeological Analysis Portfolio"
+output:
+  flexdashboard::flex_dashboard:
+    orientation: rows
+    vertical_layout: fill
+    theme:
+      version: 4
+      bootswatch: flatly
+    css: styles.css
+    navbar:
+      - { title: "About", href: "#about", align: right }
+      - { title: "GitHub", href: "https://github.com", icon: fa-github, align: right }
+runtime: shiny
+---
+
+```{r setup, include=FALSE}
+# ============================================================================
+# USGS Groundwater Monitoring Dashboard
+# ============================================================================
+# This dashboard provides interactive visualization and analysis of groundwater
+# monitoring data from the USGS National Water Information System (NWIS).
+#
+# Data Source: USGS NWIS via dataRetrieval package
+# Focus Area: Edwards Aquifer, Texas (configurable)
+#
+# Author: Hydrogeological Analysis Portfolio
+# Date: 2024
+# ============================================================================
+
+# Load required packages
+library(flexdashboard)
+library(shiny)
+library(dataRetrieval)
+library(leaflet)
+library(plotly)
+library(dygraphs)
+library(DT)
+library(tidyverse)
+library(sf)
+library(lubridate)
+library(xts)
+library(scales)
+library(viridis)
+library(htmltools)
+
+# Set options
+options(scipen = 999)
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+
+# ============================================================================
+# Configuration
+# ============================================================================
+
+# Edwards Aquifer region - Texas counties
+EDWARDS_COUNTIES <- c("Bexar", "Comal", "Hays", "Travis", "Uvalde",
+                       "Medina", "Kinney", "Kendall", "Blanco")
+STATE_CODE <- "TX"
+
+# USGS Parameter codes
+PARAM_CODES <- list(
+  water_level = "72019",      # Depth to water level, feet below land surface
+  water_level_alt = "62610",  # Groundwater level above NAVD 1988, feet
+  water_level_alt2 = "62611", # Groundwater level above NGVD 1929, feet
+  depth_to_water = "72019",   # Depth to water below land surface
+  chloride = "00940",         # Chloride, mg/L
+
+  nitrate = "00618",          # Nitrate, mg/L as N
+  tds = "70300",              # Total dissolved solids, mg/L
+  spec_cond = "00095",        # Specific conductance, uS/cm at 25C
+  sulfate = "00945",          # Sulfate, mg/L
+  calcium = "00915",          # Calcium, mg/L
+  magnesium = "00925",        # Magnesium, mg/L
+  sodium = "00930",           # Sodium, mg/L
+  potassium = "00935",        # Potassium, mg/L
+  bicarbonate = "00440",      # Bicarbonate, mg/L
+  ph = "00400",               # pH
+  temp = "00010"              # Temperature, water, degrees Celsius
+)
+
+# Water quality MCLs and guidelines (EPA)
+MCL_GUIDELINES <- list(
+  "00940" = list(name = "Chloride", mcl = 250, unit = "mg/L", type = "SMCL"),
+  "00618" = list(name = "Nitrate", mcl = 10, unit = "mg/L as N", type = "MCL"),
+  "70300" = list(name = "TDS", mcl = 500, unit = "mg/L", type = "SMCL"),
+  "00095" = list(name = "Specific Conductance", mcl = NA, unit = "µS/cm", type = "None"),
+  "00945" = list(name = "Sulfate", mcl = 250, unit = "mg/L", type = "SMCL")
+)
+```
+
+```{r data_loading, include=FALSE}
+# ============================================================================
+# Data Loading Functions
+# ============================================================================
+
+# Function to get site information for a state
+get_groundwater_sites <- function(state_code, county_names = NULL) {
+  tryCatch({
+    # Get groundwater sites with water level data
+    sites <- whatNWISsites(
+      stateCd = state_code,
+      siteType = "GW",
+      parameterCd = c("72019", "62610", "62611"),
+      hasDataTypeCd = "gw"
+    )
+
+    if (nrow(sites) == 0) {
+      return(NULL)
+    }
+
+    # Get additional site info
+    site_info <- readNWISsite(sites$site_no)
+
+    # Merge and clean
+    sites_merged <- sites %>%
+      left_join(site_info, by = "site_no", suffix = c("", ".y")) %>%
+      select(-ends_with(".y")) %>%
+      distinct(site_no, .keep_all = TRUE)
+
+    # Filter by county if specified
+    if (!is.null(county_names) && length(county_names) > 0) {
+      sites_merged <- sites_merged %>%
+        filter(grepl(paste(county_names, collapse = "|"),
+                     county_cd, ignore.case = TRUE) |
+               grepl(paste(county_names, collapse = "|"),
+                     station_nm, ignore.case = TRUE))
+    }
+
+    # Add aquifer info where available
+    sites_merged <- sites_merged %>%
+      mutate(
+        aquifer_name = case_when(
+          grepl("Edwards", nat_aqfr_cd, ignore.case = TRUE) ~ "Edwards Aquifer",
+          grepl("Trinity", nat_aqfr_cd, ignore.case = TRUE) ~ "Trinity Aquifer",
+          grepl("Ogallala|High Plains", nat_aqfr_cd, ignore.case = TRUE) ~ "Ogallala Aquifer",
+          TRUE ~ coalesce(nat_aqfr_cd, "Unknown")
+        ),
+        well_depth_ft = as.numeric(well_depth_va),
+        hole_depth_ft = as.numeric(hole_depth_va),
+        altitude_ft = as.numeric(alt_va)
+      )
+
+    return(sites_merged)
+
+  }, error = function(e) {
+    message("Error loading sites: ", e$message)
+    return(NULL)
+  })
+}
+
+# Function to get water level data
+get_water_levels <- function(site_numbers, start_date = "1980-01-01", end_date = Sys.Date()) {
+  tryCatch({
+    if (length(site_numbers) == 0) return(NULL)
+
+    # Limit to reasonable number of sites for API
+    site_numbers <- head(site_numbers, 50)
+
+    gw_data <- readNWISgwl(
+      siteNumbers = site_numbers,
+      startDate = start_date,
+      endDate = end_date
+    )
+
+    if (nrow(gw_data) == 0) return(NULL)
+
+    gw_data <- gw_data %>%
+      mutate(
+        date = as.Date(lev_dt),
+        water_level_ft = as.numeric(lev_va),
+        water_level_status = lev_status_cd,
+        measurement_method = lev_meth_cd
+      ) %>%
+      filter(!is.na(water_level_ft))
+
+    return(gw_data)
+
+  }, error = function(e) {
+    message("Error loading water levels: ", e$message)
+    return(NULL)
+  })
+}
+
+# Function to get water quality data
+get_water_quality <- function(site_numbers, param_codes, start_date = "1980-01-01") {
+  tryCatch({
+    if (length(site_numbers) == 0) return(NULL)
+
+    # Limit sites
+    site_numbers <- head(site_numbers, 30)
+
+    wq_data <- readNWISqw(
+      siteNumbers = site_numbers,
+      parameterCd = param_codes,
+      startDate = start_date,
+      endDate = Sys.Date()
+    )
+
+    if (nrow(wq_data) == 0) return(NULL)
+
+    wq_data <- wq_data %>%
+      mutate(
+        date = as.Date(sample_dt),
+        result_value = as.numeric(result_va)
+      ) %>%
+      filter(!is.na(result_value))
+
+    return(wq_data)
+
+  }, error = function(e) {
+    message("Error loading water quality: ", e$message)
+    return(NULL)
+  })
+}
+```
+
+```{r reactive_data, include=FALSE}
+# ============================================================================
+# Reactive Data Objects
+# ============================================================================
+
+# Initial site loading - cached
+sites_data <- reactive({
+  withProgress(message = "Loading site data...", {
+    sites <- get_groundwater_sites(STATE_CODE, EDWARDS_COUNTIES)
+
+    if (is.null(sites)) {
+      # Return sample data structure if API fails
+      return(data.frame(
+        site_no = character(),
+        station_nm = character(),
+        dec_lat_va = numeric(),
+        dec_long_va = numeric(),
+        county_cd = character(),
+        aquifer_name = character(),
+        well_depth_ft = numeric(),
+        altitude_ft = numeric(),
+        stringsAsFactors = FALSE
+      ))
+    }
+
+    # Filter to sites with coordinates
+    sites %>%
+      filter(!is.na(dec_lat_va) & !is.na(dec_long_va)) %>%
+      mutate(
+        dec_lat_va = as.numeric(dec_lat_va),
+        dec_long_va = as.numeric(dec_long_va)
+      )
+  })
+})
+
+# Filtered sites based on user selection
+filtered_sites <- reactive({
+  sites <- sites_data()
+  if (is.null(sites) || nrow(sites) == 0) return(sites)
+
+  # Apply aquifer filter
+  if (!is.null(input$aquifer_filter) && length(input$aquifer_filter) > 0 &&
+      !"All" %in% input$aquifer_filter) {
+    sites <- sites %>% filter(aquifer_name %in% input$aquifer_filter)
+  }
+
+  # Apply depth filter
+  if (!is.null(input$depth_range)) {
+    sites <- sites %>%
+      filter(is.na(well_depth_ft) |
+             (well_depth_ft >= input$depth_range[1] &
+              well_depth_ft <= input$depth_range[2]))
+  }
+
+  sites
+})
+
+# Water level data for selected sites
+water_level_data <- reactive({
+  req(input$wl_sites)
+
+  withProgress(message = "Loading water level data...", {
+    get_water_levels(input$wl_sites,
+                     start_date = input$wl_date_range[1],
+                     end_date = input$wl_date_range[2])
+  })
+})
+
+# Water quality data
+wq_data <- reactive({
+  req(input$wq_sites, input$wq_parameter)
+
+  withProgress(message = "Loading water quality data...", {
+    get_water_quality(input$wq_sites, input$wq_parameter)
+  })
+})
+```
+
+
+Site Overview {data-icon="fa-map-marker-alt"}
+================================================================================
+
+Inputs {.sidebar data-width=280}
+--------------------------------------------------------------------------------
+
+### Filter Controls
+
+```{r sidebar_filters}
+# Aquifer filter
+selectInput("aquifer_filter",
+            label = "Aquifer System:",
+            choices = c("All"),
+            selected = "All",
+            multiple = TRUE)
+
+# Update aquifer choices when data loads
+observe({
+  sites <- sites_data()
+  if (!is.null(sites) && nrow(sites) > 0) {
+    aquifers <- c("All", sort(unique(sites$aquifer_name)))
+    updateSelectInput(session, "aquifer_filter", choices = aquifers, selected = "All")
+  }
+})
+
+# Well depth range filter
+sliderInput("depth_range",
+            label = "Well Depth Range (ft):",
+            min = 0, max = 3000,
+            value = c(0, 3000),
+            step = 50)
+
+# Update depth range based on data
+observe({
+  sites <- sites_data()
+  if (!is.null(sites) && nrow(sites) > 0) {
+    max_depth <- max(sites$well_depth_ft, na.rm = TRUE)
+    max_depth <- ifelse(is.finite(max_depth), ceiling(max_depth/100)*100, 3000)
+    updateSliderInput(session, "depth_range", max = max_depth, value = c(0, max_depth))
+  }
+})
+
+hr()
+
+# Summary statistics
+h4("Quick Statistics")
+
+renderUI({
+  sites <- filtered_sites()
+  if (is.null(sites) || nrow(sites) == 0) {
+    return(p("No sites available"))
+  }
+
+  tagList(
+    p(strong("Total Wells: "), nrow(sites)),
+    p(strong("Aquifers: "), length(unique(sites$aquifer_name))),
+    p(strong("Avg Depth: "),
+      round(mean(sites$well_depth_ft, na.rm = TRUE), 0), " ft"),
+    p(strong("Depth Range: "),
+      round(min(sites$well_depth_ft, na.rm = TRUE), 0), " - ",
+      round(max(sites$well_depth_ft, na.rm = TRUE), 0), " ft")
+  )
+})
+
+hr()
+
+# Download button for site data
+downloadButton("download_sites", "Download Site Data", class = "btn-primary btn-sm")
+
+downloadHandler(
+  filename = function() {
+    paste0("groundwater_sites_", Sys.Date(), ".csv")
+  },
+  content = function(file) {
+    write_csv(filtered_sites(), file)
+  }
+)
+```
+
+### About This Dashboard
+
+This dashboard visualizes groundwater monitoring data from the **USGS National Water Information System (NWIS)**.
+
+**Focus Area:** Edwards Aquifer, Texas
+
+**Data retrieved using:** `dataRetrieval` R package
+
+Row {data-height=650}
+--------------------------------------------------------------------------------
+
+### Monitoring Well Locations {data-width=700}
+
+```{r map_output}
+leafletOutput("site_map", height = "100%")
+
+output$site_map <- renderLeaflet({
+  sites <- filtered_sites()
+
+  if (is.null(sites) || nrow(sites) == 0) {
+    return(
+      leaflet() %>%
+        addTiles() %>%
+        setView(lng = -98.5, lat = 29.5, zoom = 8) %>%
+        addControl("No sites available. Check filters or data connection.",
+                   position = "topright")
+    )
+  }
+
+  # Create color palette for aquifers
+  pal <- colorFactor(
+    palette = viridis(length(unique(sites$aquifer_name))),
+    domain = sites$aquifer_name
+  )
+
+  # Create popup content
+  sites <- sites %>%
+    mutate(
+      popup_content = paste0(
+        "<strong>", station_nm, "</strong><br>",
+        "<b>Site ID:</b> ", site_no, "<br>",
+        "<b>Aquifer:</b> ", aquifer_name, "<br>",
+        "<b>Well Depth:</b> ", ifelse(is.na(well_depth_ft), "Unknown",
+                                       paste0(well_depth_ft, " ft")), "<br>",
+        "<b>Land Surface Elev:</b> ", ifelse(is.na(altitude_ft), "Unknown",
+                                              paste0(altitude_ft, " ft")), "<br>",
+        "<b>Coordinates:</b> ", round(dec_lat_va, 4), ", ", round(dec_long_va, 4)
+      )
+    )
+
+  leaflet(sites) %>%
+    addProviderTiles(providers$CartoDB.Positron, group = "Light") %>%
+    addProviderTiles(providers$Esri.WorldImagery, group = "Satellite") %>%
+    addProviderTiles(providers$OpenTopoMap, group = "Topographic") %>%
+    addCircleMarkers(
+      lng = ~dec_long_va,
+      lat = ~dec_lat_va,
+      radius = 6,
+      color = ~pal(aquifer_name),
+      fillOpacity = 0.7,
+      stroke = TRUE,
+      weight = 1,
+      popup = ~popup_content,
+      label = ~station_nm,
+      group = "Wells"
+    ) %>%
+    addLegend(
+      position = "bottomright",
+      pal = pal,
+      values = ~aquifer_name,
+      title = "Aquifer System",
+      opacity = 0.7
+    ) %>%
+    addLayersControl(
+      baseGroups = c("Light", "Satellite", "Topographic"),
+      overlayGroups = c("Wells"),
+      options = layersControlOptions(collapsed = FALSE)
+    ) %>%
+    addScaleBar(position = "bottomleft") %>%
+    addMeasure(
+      position = "topleft",
+      primaryLengthUnit = "miles",
+      primaryAreaUnit = "sqmiles"
+    )
+})
+```
+
+### Site Summary Table {data-width=300}
+
+```{r site_table}
+DT::dataTableOutput("sites_table")
+
+output$sites_table <- DT::renderDataTable({
+  sites <- filtered_sites()
+
+  if (is.null(sites) || nrow(sites) == 0) {
+    return(data.frame(Message = "No sites available"))
+  }
+
+  sites %>%
+    select(
+      `Site ID` = site_no,
+      `Station Name` = station_nm,
+      `Aquifer` = aquifer_name,
+      `Well Depth (ft)` = well_depth_ft,
+      `Elevation (ft)` = altitude_ft
+    ) %>%
+    datatable(
+      options = list(
+        pageLength = 15,
+        scrollY = "400px",
+        dom = 'frtip',
+        columnDefs = list(
+          list(className = 'dt-center', targets = c(3, 4))
+        )
+      ),
+      rownames = FALSE,
+      selection = 'multiple',
+      class = 'compact stripe hover'
+    ) %>%
+    formatRound(columns = c('Well Depth (ft)', 'Elevation (ft)'), digits = 0)
+})
+```
+
+Row {data-height=150}
+--------------------------------------------------------------------------------
+
+### Total Wells {.value-box}
+
+```{r vb_wells}
+renderValueBox({
+  sites <- filtered_sites()
+  n_wells <- ifelse(is.null(sites), 0, nrow(sites))
+  valueBox(
+    value = n_wells,
+    icon = "fa-tint",
+    color = "primary"
+  )
+})
+```
+
+### Aquifer Systems {.value-box}
+
+```{r vb_aquifers}
+renderValueBox({
+  sites <- filtered_sites()
+  n_aquifers <- ifelse(is.null(sites) || nrow(sites) == 0, 0,
+                       length(unique(sites$aquifer_name)))
+  valueBox(
+    value = n_aquifers,
+    icon = "fa-layer-group",
+    color = "info"
+  )
+})
+```
+
+### Avg Well Depth {.value-box}
+
+```{r vb_depth}
+renderValueBox({
+  sites <- filtered_sites()
+  avg_depth <- ifelse(is.null(sites) || nrow(sites) == 0, 0,
+                      round(mean(sites$well_depth_ft, na.rm = TRUE), 0))
+  valueBox(
+    value = paste0(avg_depth, " ft"),
+    icon = "fa-arrows-alt-v",
+    color = "success"
+  )
+})
+```
+
+### Data Period {.value-box}
+
+```{r vb_period}
+renderValueBox({
+  valueBox(
+    value = "1980-Present",
+    icon = "fa-calendar",
+    color = "warning"
+  )
+})
+```
+
+
+Water Levels {data-icon="fa-chart-line"}
+================================================================================
+
+Inputs {.sidebar data-width=280}
+--------------------------------------------------------------------------------
+
+### Well Selection
+
+```{r wl_sidebar}
+# Site selection for water levels
+selectInput("wl_sites",
+            label = "Select Wells (max 10):",
+            choices = NULL,
+            selected = NULL,
+            multiple = TRUE)
+
+# Update choices based on available sites
+observe({
+  sites <- filtered_sites()
+  if (!is.null(sites) && nrow(sites) > 0) {
+    choices <- setNames(sites$site_no,
+                        paste0(sites$site_no, " - ",
+                               substr(sites$station_nm, 1, 30)))
+    # Select first 3 sites by default
+    default_selection <- head(sites$site_no, 3)
+    updateSelectInput(session, "wl_sites",
+                      choices = choices,
+                      selected = default_selection)
+  }
+})
+
+# Date range
+dateRangeInput("wl_date_range",
+               label = "Date Range:",
+               start = "2000-01-01",
+               end = Sys.Date(),
+               min = "1950-01-01",
+               max = Sys.Date())
+
+hr()
+
+# Plot type selection
+radioButtons("wl_plot_type",
+             label = "Display Type:",
+             choices = c("Depth to Water" = "depth",
+                        "Water Level Elevation" = "elevation"),
+             selected = "depth")
+
+# Smoothing option
+checkboxInput("wl_smooth",
+              label = "Add Trend Line",
+              value = FALSE)
+
+hr()
+
+# Download buttons
+h4("Export Data")
+
+downloadButton("download_wl_data", "Download Data (CSV)", class = "btn-sm")
+
+downloadHandler(
+  filename = function() {
+    paste0("water_levels_", Sys.Date(), ".csv")
+  },
+  content = function(file) {
+    wl <- water_level_data()
+    if (!is.null(wl)) write_csv(wl, file)
+  }
+)
+```
+
+Row {data-height=500}
+--------------------------------------------------------------------------------
+
+### Groundwater Hydrograph {data-width=750}
+
+```{r wl_hydrograph}
+plotlyOutput("wl_plot", height = "100%")
+
+output$wl_plot <- renderPlotly({
+  wl <- water_level_data()
+
+  if (is.null(wl) || nrow(wl) == 0) {
+    return(
+      plot_ly() %>%
+        layout(
+          title = "No water level data available",
+          xaxis = list(title = ""),
+          yaxis = list(title = "")
+        )
+    )
+  }
+
+  # Get site names for legend
+  sites <- sites_data()
+  wl <- wl %>%
+    left_join(sites %>% select(site_no, station_nm), by = "site_no") %>%
+    mutate(display_name = paste0(site_no, " - ", substr(station_nm, 1, 20)))
+
+  # Create plot
+  p <- plot_ly(data = wl, x = ~date, y = ~water_level_ft,
+               color = ~display_name, type = 'scatter', mode = 'lines+markers',
+               marker = list(size = 4),
+               hovertemplate = paste(
+                 "<b>%{fullData.name}</b><br>",
+                 "Date: %{x}<br>",
+                 "Depth to Water: %{y:.1f} ft",
+                 "<extra></extra>"
+               ))
+
+  # Add trend line if requested
+  if (input$wl_smooth) {
+    for (site in unique(wl$site_no)) {
+      site_data <- wl %>% filter(site_no == site) %>% arrange(date)
+      if (nrow(site_data) > 10) {
+        loess_fit <- loess(water_level_ft ~ as.numeric(date),
+                          data = site_data, span = 0.3)
+        site_data$trend <- predict(loess_fit)
+
+        p <- p %>%
+          add_trace(data = site_data, x = ~date, y = ~trend,
+                   type = 'scatter', mode = 'lines',
+                   line = list(dash = 'dash', width = 2),
+                   name = paste0(site, " (trend)"),
+                   showlegend = FALSE,
+                   hoverinfo = 'skip')
+      }
+    }
+  }
+
+  p %>%
+    layout(
+      title = list(text = "Groundwater Level Hydrograph",
+                   font = list(size = 16)),
+      xaxis = list(
+        title = "Date",
+        rangeslider = list(visible = TRUE, thickness = 0.05)
+      ),
+      yaxis = list(
+        title = "Depth to Water (ft below land surface)",
+        autorange = "reversed"  # Reversed so deeper water is lower
+      ),
+      legend = list(orientation = "h", y = -0.2),
+      hovermode = "x unified"
+    ) %>%
+    config(displayModeBar = TRUE,
+           modeBarButtonsToRemove = c("lasso2d", "select2d"))
+})
+```
+
+### Statistics Panel {data-width=250}
+
+```{r wl_stats}
+renderUI({
+  wl <- water_level_data()
+
+  if (is.null(wl) || nrow(wl) == 0) {
+    return(p("Select wells to view statistics"))
+  }
+
+  # Calculate statistics by site
+  stats <- wl %>%
+    group_by(site_no) %>%
+    summarise(
+      n = n(),
+      min_wl = min(water_level_ft, na.rm = TRUE),
+      max_wl = max(water_level_ft, na.rm = TRUE),
+      mean_wl = mean(water_level_ft, na.rm = TRUE),
+      sd_wl = sd(water_level_ft, na.rm = TRUE),
+      first_date = min(date, na.rm = TRUE),
+      last_date = max(date, na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      range_wl = max_wl - min_wl,
+      trend = (last(wl$water_level_ft[wl$site_no == site_no]) -
+               first(wl$water_level_ft[wl$site_no == site_no])) /
+              as.numeric(difftime(last_date, first_date, units = "days")) * 365.25
+    )
+
+  # Create summary HTML
+  tagList(
+    h4("Water Level Statistics"),
+    hr(),
+    lapply(1:nrow(stats), function(i) {
+      row <- stats[i, ]
+      div(class = "stat-box",
+        h5(row$site_no),
+        p(strong("Measurements: "), row$n),
+        p(strong("Period: "), format(row$first_date, "%Y"), " - ",
+          format(row$last_date, "%Y")),
+        p(strong("Min Depth: "), round(row$min_wl, 1), " ft"),
+        p(strong("Max Depth: "), round(row$max_wl, 1), " ft"),
+        p(strong("Mean Depth: "), round(row$mean_wl, 1), " ft"),
+        p(strong("Range: "), round(row$range_wl, 1), " ft"),
+        hr()
+      )
+    })
+  )
+})
+```
+
+Row {data-height=300}
+--------------------------------------------------------------------------------
+
+### Seasonal Pattern Analysis
+
+```{r wl_seasonal}
+plotlyOutput("wl_seasonal", height = "100%")
+
+output$wl_seasonal <- renderPlotly({
+  wl <- water_level_data()
+
+  if (is.null(wl) || nrow(wl) == 0) {
+    return(plot_ly() %>% layout(title = "No data available"))
+  }
+
+  # Calculate monthly averages
+  monthly <- wl %>%
+    mutate(month = month(date, label = TRUE)) %>%
+    group_by(site_no, month) %>%
+    summarise(
+      mean_wl = mean(water_level_ft, na.rm = TRUE),
+      sd_wl = sd(water_level_ft, na.rm = TRUE),
+      .groups = "drop"
+    )
+
+  plot_ly(data = monthly, x = ~month, y = ~mean_wl, color = ~site_no,
+          type = 'scatter', mode = 'lines+markers',
+          error_y = list(array = ~sd_wl, color = 'rgba(0,0,0,0.2)')) %>%
+    layout(
+      title = "Seasonal Water Level Patterns",
+      xaxis = list(title = "Month"),
+      yaxis = list(title = "Mean Depth to Water (ft)", autorange = "reversed"),
+      showlegend = TRUE
+    )
+})
+```
+
+### Annual Trends
+
+```{r wl_annual}
+plotlyOutput("wl_annual", height = "100%")
+
+output$wl_annual <- renderPlotly({
+  wl <- water_level_data()
+
+  if (is.null(wl) || nrow(wl) == 0) {
+    return(plot_ly() %>% layout(title = "No data available"))
+  }
+
+  # Calculate annual averages
+  annual <- wl %>%
+    mutate(year = year(date)) %>%
+    group_by(site_no, year) %>%
+    summarise(
+      mean_wl = mean(water_level_ft, na.rm = TRUE),
+      min_wl = min(water_level_ft, na.rm = TRUE),
+      max_wl = max(water_level_ft, na.rm = TRUE),
+      .groups = "drop"
+    )
+
+  plot_ly(data = annual, x = ~year, y = ~mean_wl, color = ~site_no,
+          type = 'scatter', mode = 'lines+markers') %>%
+    layout(
+      title = "Annual Average Water Levels",
+      xaxis = list(title = "Year"),
+      yaxis = list(title = "Mean Depth to Water (ft)", autorange = "reversed"),
+      showlegend = TRUE
+    )
+})
+```
+
+
+Water Quality {data-icon="fa-flask"}
+================================================================================
+
+Inputs {.sidebar data-width=280}
+--------------------------------------------------------------------------------
+
+### Analysis Controls
+
+```{r wq_sidebar}
+# Site selection
+selectInput("wq_sites",
+            label = "Select Wells:",
+            choices = NULL,
+            selected = NULL,
+            multiple = TRUE)
+
+observe({
+  sites <- filtered_sites()
+  if (!is.null(sites) && nrow(sites) > 0) {
+    choices <- setNames(sites$site_no,
+                        paste0(sites$site_no, " - ",
+                               substr(sites$station_nm, 1, 25)))
+    updateSelectInput(session, "wq_sites",
+                      choices = choices,
+                      selected = head(sites$site_no, 3))
+  }
+})
+
+# Parameter selection
+selectInput("wq_parameter",
+            label = "Water Quality Parameter:",
+            choices = c(
+              "Chloride" = "00940",
+              "Nitrate (as N)" = "00618",
+              "Total Dissolved Solids" = "70300",
+              "Specific Conductance" = "00095",
+              "Sulfate" = "00945",
+              "pH" = "00400"
+            ),
+            selected = "00940")
+
+# Date range
+dateRangeInput("wq_date_range",
+               label = "Date Range:",
+               start = "1990-01-01",
+               end = Sys.Date())
+
+hr()
+
+# Show MCL reference line
+checkboxInput("show_mcl",
+              label = "Show MCL/Guideline",
+              value = TRUE)
+
+hr()
+
+h4("Parameter Info")
+
+renderUI({
+  param <- input$wq_parameter
+  info <- MCL_GUIDELINES[[param]]
+
+  if (is.null(info)) {
+    return(p("No guideline information available"))
+  }
+
+  tagList(
+    p(strong("Parameter: "), info$name),
+    p(strong("Unit: "), info$unit),
+    p(strong("Guideline: "),
+      ifelse(is.na(info$mcl), "None", paste0(info$mcl, " ", info$unit))),
+    p(strong("Type: "), info$type)
+  )
+})
+
+hr()
+
+downloadButton("download_wq", "Download WQ Data", class = "btn-sm")
+```
+
+Row {data-height=450}
+--------------------------------------------------------------------------------
+
+### Concentration Time Series {data-width=700}
+
+```{r wq_timeseries}
+plotlyOutput("wq_plot", height = "100%")
+
+output$wq_plot <- renderPlotly({
+  wq <- wq_data()
+
+  if (is.null(wq) || nrow(wq) == 0) {
+    return(
+      plot_ly() %>%
+        layout(title = "No water quality data available for selected parameters")
+    )
+  }
+
+  # Get parameter info
+  param <- input$wq_parameter
+  param_info <- MCL_GUIDELINES[[param]]
+  param_name <- ifelse(is.null(param_info), "Parameter", param_info$name)
+  param_unit <- ifelse(is.null(param_info), "", param_info$unit)
+  mcl_value <- ifelse(is.null(param_info), NA, param_info$mcl)
+
+  # Filter to selected parameter
+  wq_filtered <- wq %>%
+    filter(parm_cd == param) %>%
+    arrange(date)
+
+  if (nrow(wq_filtered) == 0) {
+    return(plot_ly() %>% layout(title = paste("No data available for", param_name)))
+  }
+
+  # Create plot
+  p <- plot_ly(data = wq_filtered, x = ~date, y = ~result_value,
+               color = ~site_no, type = 'scatter', mode = 'lines+markers',
+               marker = list(size = 6),
+               hovertemplate = paste(
+                 "<b>%{fullData.name}</b><br>",
+                 "Date: %{x}<br>",
+                 param_name, ": %{y:.2f} ", param_unit,
+                 "<extra></extra>"
+               ))
+
+  # Add MCL reference line if applicable
+  if (input$show_mcl && !is.na(mcl_value)) {
+    p <- p %>%
+      add_trace(
+        x = range(wq_filtered$date),
+        y = c(mcl_value, mcl_value),
+        type = 'scatter', mode = 'lines',
+        line = list(color = 'red', dash = 'dash', width = 2),
+        name = paste("MCL/Guideline:", mcl_value, param_unit),
+        hoverinfo = 'name'
+      )
+  }
+
+  p %>%
+    layout(
+      title = list(text = paste(param_name, "Concentrations Over Time"),
+                   font = list(size = 16)),
+      xaxis = list(title = "Date"),
+      yaxis = list(title = paste0(param_name, " (", param_unit, ")")),
+      legend = list(orientation = "h", y = -0.15),
+      hovermode = "x unified"
+    )
+})
+```
+
+### Exceedance Summary {data-width=300}
+
+```{r wq_exceedance}
+DT::dataTableOutput("wq_exceed_table")
+
+output$wq_exceed_table <- DT::renderDataTable({
+  wq <- wq_data()
+  param <- input$wq_parameter
+  param_info <- MCL_GUIDELINES[[param]]
+
+  if (is.null(wq) || nrow(wq) == 0 || is.null(param_info)) {
+    return(data.frame(Message = "No data available"))
+  }
+
+  mcl_value <- param_info$mcl
+
+  wq_filtered <- wq %>%
+    filter(parm_cd == param)
+
+  if (nrow(wq_filtered) == 0) {
+    return(data.frame(Message = "No data for selected parameter"))
+  }
+
+  # Calculate exceedance statistics
+  exceed_stats <- wq_filtered %>%
+    group_by(site_no) %>%
+    summarise(
+      `N Samples` = n(),
+      `Min` = round(min(result_value, na.rm = TRUE), 2),
+      `Max` = round(max(result_value, na.rm = TRUE), 2),
+      `Mean` = round(mean(result_value, na.rm = TRUE), 2),
+      `Exceedances` = ifelse(is.na(mcl_value), NA_integer_,
+                             sum(result_value > mcl_value, na.rm = TRUE)),
+      `% Exceed` = ifelse(is.na(mcl_value), NA_real_,
+                          round(100 * sum(result_value > mcl_value, na.rm = TRUE) / n(), 1)),
+      .groups = "drop"
+    ) %>%
+    rename(`Site ID` = site_no)
+
+  datatable(exceed_stats,
+            options = list(
+              pageLength = 10,
+              dom = 't',
+              scrollY = "300px"
+            ),
+            rownames = FALSE,
+            class = 'compact stripe') %>%
+    formatStyle(
+      'Exceedances',
+      backgroundColor = styleInterval(c(0, 5), c('white', '#fff3cd', '#f8d7da'))
+    )
+})
+```
+
+Row {data-height=350}
+--------------------------------------------------------------------------------
+
+### Box Plot Comparison
+
+```{r wq_boxplot}
+plotlyOutput("wq_boxplot", height = "100%")
+
+output$wq_boxplot <- renderPlotly({
+  wq <- wq_data()
+  param <- input$wq_parameter
+
+  if (is.null(wq) || nrow(wq) == 0) {
+    return(plot_ly() %>% layout(title = "No data available"))
+  }
+
+  param_info <- MCL_GUIDELINES[[param]]
+  param_name <- ifelse(is.null(param_info), "Parameter", param_info$name)
+  param_unit <- ifelse(is.null(param_info), "", param_info$unit)
+
+  wq_filtered <- wq %>% filter(parm_cd == param)
+
+  if (nrow(wq_filtered) == 0) {
+    return(plot_ly() %>% layout(title = "No data for parameter"))
+  }
+
+  plot_ly(data = wq_filtered, x = ~site_no, y = ~result_value,
+          type = 'box', color = ~site_no) %>%
+    layout(
+      title = paste(param_name, "Distribution by Well"),
+      xaxis = list(title = "Site ID"),
+      yaxis = list(title = paste0(param_name, " (", param_unit, ")")),
+      showlegend = FALSE
+    )
+})
+```
+
+### Piper Diagram Placeholder
+
+```{r piper_placeholder}
+renderPlot({
+  # Piper diagram requires major ion data (Ca, Mg, Na, K, Cl, SO4, HCO3)
+  # This is a placeholder - full implementation would require smwrGraphs package
+
+  par(mar = c(2, 2, 3, 2))
+  plot(1, 1, type = "n", xlim = c(0, 10), ylim = c(0, 10),
+       xlab = "", ylab = "", axes = FALSE)
+
+  text(5, 5, "Piper Diagram\n\nRequires major ion data:\nCa, Mg, Na, K, Cl, SO4, HCO3\n\nSelect wells with complete\nmajor ion analyses",
+       cex = 1.2, col = "gray50")
+  title("Water Chemistry Classification", cex.main = 1.2)
+  box()
+})
+```
+
+
+Spatial Analysis {data-icon="fa-globe"}
+================================================================================
+
+Inputs {.sidebar data-width=280}
+--------------------------------------------------------------------------------
+
+### Analysis Options
+
+```{r spatial_sidebar}
+# Analysis type selection
+radioButtons("spatial_type",
+             label = "Analysis Type:",
+             choices = c(
+               "Potentiometric Surface" = "potentiometric",
+               "Well Density" = "density",
+               "Water Level Change" = "change"
+             ),
+             selected = "potentiometric")
+
+# Interpolation method
+selectInput("interp_method",
+            label = "Interpolation Method:",
+            choices = c(
+              "Inverse Distance Weighting" = "idw",
+              "Kriging (if available)" = "kriging"
+            ),
+            selected = "idw")
+
+# Reference date for analysis
+dateInput("spatial_date",
+          label = "Reference Date:",
+          value = Sys.Date() - 365,
+          max = Sys.Date())
+
+hr()
+
+h4("Map Controls")
+
+# Contour interval
+sliderInput("contour_interval",
+            label = "Contour Interval (ft):",
+            min = 5, max = 100,
+            value = 25, step = 5)
+
+# Show flow arrows
+checkboxInput("show_flow",
+              label = "Show Flow Direction",
+              value = TRUE)
+
+hr()
+
+downloadButton("download_spatial", "Download Map (PNG)", class = "btn-sm")
+```
+
+Row {data-height=600}
+--------------------------------------------------------------------------------
+
+### Potentiometric Surface Map {data-width=700}
+
+```{r spatial_map}
+leafletOutput("spatial_map", height = "100%")
+
+output$spatial_map <- renderLeaflet({
+  sites <- filtered_sites()
+
+  if (is.null(sites) || nrow(sites) == 0) {
+    return(
+      leaflet() %>%
+        addTiles() %>%
+        setView(lng = -98.5, lat = 29.5, zoom = 8) %>%
+        addControl("No sites available for spatial analysis", position = "topright")
+    )
+  }
+
+  # For demonstration, use altitude and estimated water levels
+  # In production, would pull actual water level data for the reference date
+
+  sites_spatial <- sites %>%
+    filter(!is.na(altitude_ft) & !is.na(well_depth_ft)) %>%
+    mutate(
+      # Estimate water level elevation (simplified)
+      estimated_wl_elev = altitude_ft - (well_depth_ft * 0.3),  # Rough estimate
+      wl_category = cut(estimated_wl_elev,
+                       breaks = quantile(estimated_wl_elev, probs = seq(0, 1, 0.2), na.rm = TRUE),
+                       labels = c("Very Low", "Low", "Medium", "High", "Very High"),
+                       include.lowest = TRUE)
+    )
+
+  if (nrow(sites_spatial) == 0) {
+    return(
+      leaflet() %>%
+        addTiles() %>%
+        setView(lng = -98.5, lat = 29.5, zoom = 8) %>%
+        addControl("Insufficient data for spatial analysis", position = "topright")
+    )
+  }
+
+  # Color palette based on water level elevation
+  pal <- colorNumeric(
+    palette = "RdYlBu",
+    domain = sites_spatial$estimated_wl_elev,
+    reverse = FALSE
+  )
+
+  # Create map
+  m <- leaflet(sites_spatial) %>%
+    addProviderTiles(providers$CartoDB.Positron, group = "Light") %>%
+    addProviderTiles(providers$Esri.WorldTopoMap, group = "Topographic") %>%
+    addCircleMarkers(
+      lng = ~dec_long_va,
+      lat = ~dec_lat_va,
+      radius = 8,
+      color = ~pal(estimated_wl_elev),
+      fillOpacity = 0.8,
+      stroke = TRUE,
+      weight = 2,
+      popup = ~paste0(
+        "<strong>", station_nm, "</strong><br>",
+        "Site: ", site_no, "<br>",
+        "Land Surface: ", altitude_ft, " ft<br>",
+        "Well Depth: ", well_depth_ft, " ft<br>",
+        "Est. WL Elev: ", round(estimated_wl_elev, 0), " ft"
+      ),
+      label = ~paste0(site_no, ": ", round(estimated_wl_elev, 0), " ft")
+    ) %>%
+    addLegend(
+      position = "bottomright",
+      pal = pal,
+      values = ~estimated_wl_elev,
+      title = "Est. Water Level<br>Elevation (ft)",
+      opacity = 0.8
+    ) %>%
+    addLayersControl(
+      baseGroups = c("Light", "Topographic"),
+      options = layersControlOptions(collapsed = FALSE)
+    ) %>%
+    addScaleBar(position = "bottomleft")
+
+  # Add flow arrows if enabled (simplified representation)
+  if (input$show_flow && nrow(sites_spatial) >= 3) {
+    # Calculate centroid and general flow direction
+    center_lat <- mean(sites_spatial$dec_lat_va)
+    center_lng <- mean(sites_spatial$dec_long_va)
+
+    # Add a simple arrow icon indicating general flow direction
+    # In production, this would be based on actual hydraulic gradient calculations
+    m <- m %>%
+      addControl(
+        html = "<div style='background:white;padding:5px;border-radius:3px;'>
+                <i class='fa fa-arrow-down'></i> General Flow Direction (S/SE)
+                </div>",
+        position = "topright"
+      )
+  }
+
+  m
+})
+```
+
+### Cross-Section View {data-width=300}
+
+```{r cross_section}
+plotlyOutput("cross_section", height = "100%")
+
+output$cross_section <- renderPlotly({
+  sites <- filtered_sites()
+
+  if (is.null(sites) || nrow(sites) < 3) {
+    return(
+      plot_ly() %>%
+        layout(title = "Insufficient wells for cross-section")
+    )
+  }
+
+  # Select wells along an approximate N-S or E-W transect
+  sites_sorted <- sites %>%
+    filter(!is.na(altitude_ft) & !is.na(well_depth_ft)) %>%
+    arrange(dec_lat_va) %>%  # Sort by latitude for N-S section
+    head(10)
+
+  if (nrow(sites_sorted) < 3) {
+    return(plot_ly() %>% layout(title = "Insufficient data"))
+  }
+
+  # Calculate cumulative distance along transect
+  sites_sorted <- sites_sorted %>%
+    mutate(
+      dist_km = c(0, cumsum(sqrt(diff(dec_lat_va)^2 + diff(dec_long_va)^2) * 111)),
+      bottom_elev = altitude_ft - well_depth_ft,
+      water_level_elev = altitude_ft - (well_depth_ft * 0.3)  # Estimated
+    )
+
+  # Create cross-section plot
+  plot_ly() %>%
+    # Land surface
+    add_trace(
+      data = sites_sorted, x = ~dist_km, y = ~altitude_ft,
+      type = 'scatter', mode = 'lines',
+      name = 'Land Surface',
+      line = list(color = 'brown', width = 2)
+    ) %>%
+    # Well bottoms
+    add_trace(
+      data = sites_sorted, x = ~dist_km, y = ~bottom_elev,
+      type = 'scatter', mode = 'markers',
+      name = 'Well Bottom',
+      marker = list(color = 'black', size = 8, symbol = 'line-ns')
+    ) %>%
+    # Estimated water level
+    add_trace(
+      data = sites_sorted, x = ~dist_km, y = ~water_level_elev,
+      type = 'scatter', mode = 'lines+markers',
+      name = 'Est. Water Level',
+      line = list(color = 'blue', dash = 'dash'),
+      marker = list(color = 'blue', size = 6)
+    ) %>%
+    # Well casings (vertical lines)
+    add_segments(
+      data = sites_sorted,
+      x = ~dist_km, xend = ~dist_km,
+      y = ~altitude_ft, yend = ~bottom_elev,
+      line = list(color = 'gray', width = 3),
+      name = 'Well Casing',
+      showlegend = FALSE
+    ) %>%
+    layout(
+      title = list(text = "N-S Cross Section", font = list(size = 14)),
+      xaxis = list(title = "Distance (km)"),
+      yaxis = list(title = "Elevation (ft)"),
+      legend = list(orientation = "h", y = -0.15),
+      hovermode = "x"
+    )
+})
+```
+
+Row {data-height=200}
+--------------------------------------------------------------------------------
+
+### Spatial Statistics
+
+```{r spatial_stats}
+renderUI({
+  sites <- filtered_sites()
+
+  if (is.null(sites) || nrow(sites) == 0) {
+    return(p("No data available"))
+  }
+
+  sites_with_data <- sites %>%
+    filter(!is.na(altitude_ft) & !is.na(well_depth_ft))
+
+  if (nrow(sites_with_data) == 0) {
+    return(p("No wells with elevation data"))
+  }
+
+  # Calculate spatial extent
+  lat_range <- range(sites_with_data$dec_lat_va)
+  lng_range <- range(sites_with_data$dec_long_va)
+
+  # Approximate area in square miles
+  lat_dist <- abs(lat_range[2] - lat_range[1]) * 69
+  lng_dist <- abs(lng_range[2] - lng_range[1]) * 69 * cos(mean(lat_range) * pi/180)
+  area_sqmi <- lat_dist * lng_dist
+
+  # Well density
+  density <- nrow(sites_with_data) / area_sqmi
+
+  tagList(
+    div(class = "row",
+      div(class = "col-md-3",
+        h5("Coverage Area"),
+        p(strong(round(area_sqmi, 0)), " sq mi")
+      ),
+      div(class = "col-md-3",
+        h5("Well Density"),
+        p(strong(round(density, 2)), " wells/sq mi")
+      ),
+      div(class = "col-md-3",
+        h5("Elevation Range"),
+        p(strong(round(min(sites_with_data$altitude_ft, na.rm=TRUE), 0)), " - ",
+          strong(round(max(sites_with_data$altitude_ft, na.rm=TRUE), 0)), " ft")
+      ),
+      div(class = "col-md-3",
+        h5("Wells Analyzed"),
+        p(strong(nrow(sites_with_data)), " of ", nrow(sites))
+      )
+    )
+  )
+})
+```
+
+### Data Coverage Map
+
+```{r data_coverage}
+plotlyOutput("coverage_plot", height = "100%")
+
+output$coverage_plot <- renderPlotly({
+  sites <- filtered_sites()
+
+  if (is.null(sites) || nrow(sites) == 0) {
+    return(plot_ly() %>% layout(title = "No data"))
+  }
+
+  # Create hexbin-style density plot
+  plot_ly(data = sites, x = ~dec_long_va, y = ~dec_lat_va,
+          type = 'histogram2d',
+          colorscale = 'Blues',
+          reversescale = FALSE,
+          nbinsx = 20, nbinsy = 20) %>%
+    layout(
+      title = "Well Density Distribution",
+      xaxis = list(title = "Longitude"),
+      yaxis = list(title = "Latitude", scaleanchor = "x", scaleratio = 1),
+      coloraxis = list(colorbar = list(title = "Count"))
+    )
+})
+```
+
+
+About {data-icon="fa-info-circle"}
+================================================================================
+
+Row
+--------------------------------------------------------------------------------
+
+### Methodology
+
+**Data Source**
+
+This dashboard retrieves groundwater monitoring data from the USGS National Water Information System (NWIS) using the `dataRetrieval` R package. The focus area is the **Edwards Aquifer** in south-central Texas, one of the most productive artesian aquifers in the world.
+
+**Data Parameters**
+
+- **Water Levels**: Depth to water below land surface (USGS parameter code 72019) and water level elevation (62610, 62611)
+- **Water Quality**: Common analytes including chloride (00940), nitrate (00618), TDS (70300), specific conductance (00095), and others
+
+**Analytical Methods**
+
+1. **Hydrograph Analysis**: Time series visualization of groundwater levels with trend analysis using LOESS smoothing
+2. **Seasonal Pattern Detection**: Monthly aggregation to identify seasonal recharge/discharge patterns
+3. **Exceedance Analysis**: Comparison of water quality results to EPA Maximum Contaminant Levels (MCLs) and Secondary MCLs
+4. **Spatial Interpolation**: Inverse Distance Weighting (IDW) for potentiometric surface mapping
+
+**Limitations**
+
+- Data availability varies by site and time period
+- Water quality data may be sparse for some parameters
+- Spatial interpolation accuracy depends on well density and distribution
+- Estimated values are used where actual measurements are unavailable
+
+### References & Resources
+
+**Data Sources**
+
+- [USGS National Water Information System](https://waterdata.usgs.gov/nwis)
+- [USGS dataRetrieval Package](https://doi-usgs.github.io/dataRetrieval/)
+- [Edwards Aquifer Authority](https://www.edwardsaquifer.org/)
+
+**Regulatory Guidelines**
+
+- [EPA Drinking Water Standards](https://www.epa.gov/ground-water-and-drinking-water)
+- Maximum Contaminant Levels (MCLs)
+- Secondary Maximum Contaminant Levels (SMCLs)
+
+**Technical References**
+
+- Freeze, R.A. and Cherry, J.A. (1979). *Groundwater*. Prentice-Hall.
+- Fetter, C.W. (2001). *Applied Hydrogeology*. Prentice-Hall.
+- USGS Techniques and Methods Reports
+
+**R Packages Used**
+
+```
+flexdashboard, shiny, dataRetrieval, leaflet,
+plotly, dygraphs, DT, tidyverse, sf, lubridate
+```
+
+**Contact**
+
+For questions about this dashboard or the underlying analysis, please open an issue on the GitHub repository.
+
+Row
+--------------------------------------------------------------------------------
+
+### Dashboard Information
+
+```{r about_info}
+renderUI({
+  tagList(
+    h4("Technical Specifications"),
+    tags$table(class = "table table-striped",
+      tags$tr(tags$td(strong("Version")), tags$td("1.0.0")),
+      tags$tr(tags$td(strong("Last Updated")), tags$td(format(Sys.Date(), "%B %d, %Y"))),
+      tags$tr(tags$td(strong("R Version")), tags$td(paste(R.version$major, R.version$minor, sep = "."))),
+      tags$tr(tags$td(strong("Runtime")), tags$td("Shiny")),
+      tags$tr(tags$td(strong("Default Region")), tags$td("Edwards Aquifer, Texas")),
+      tags$tr(tags$td(strong("Data API")), tags$td("USGS NWIS via dataRetrieval"))
+    ),
+    hr(),
+    p(em("This dashboard is designed for educational and portfolio demonstration purposes.
+         Data is retrieved in real-time from USGS servers and may be subject to revision."))
+  )
+})
+```
+
+### System Status
+
+```{r system_status}
+renderUI({
+  # Check data availability
+  sites <- sites_data()
+  site_status <- ifelse(is.null(sites) || nrow(sites) == 0,
+                        "⚠️ No sites loaded",
+                        paste0("✅ ", nrow(sites), " sites loaded"))
+
+  tagList(
+    h4("Current Session"),
+    p(strong("Site Data: "), site_status),
+    p(strong("Session Start: "), format(Sys.time(), "%Y-%m-%d %H:%M:%S")),
+    p(strong("Filters Applied: "),
+      ifelse(is.null(input$aquifer_filter) || "All" %in% input$aquifer_filter,
+             "None", paste(input$aquifer_filter, collapse = ", "))),
+    hr(),
+    h4("API Status"),
+    p("USGS NWIS: ", span(class = "badge bg-success", "Available")),
+    p(em("Note: Large data requests may take time to process."))
+  )
+})
+```

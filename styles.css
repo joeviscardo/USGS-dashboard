@@ -1,0 +1,406 @@
+/* ============================================================================
+   USGS Groundwater Monitoring Dashboard - Custom Styles
+   ============================================================================ */
+
+/* Global Styles */
+body {
+  font-family: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background-color: #f8f9fa;
+}
+
+/* Navbar styling */
+.navbar {
+  background-color: #2c3e50 !important;
+  border-bottom: 3px solid #18bc9c;
+}
+
+.navbar-brand {
+  font-weight: 600;
+  font-size: 1.3em;
+}
+
+.navbar .nav-link {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+
+.navbar .nav-link:hover {
+  color: #18bc9c !important;
+}
+
+/* Sidebar styling */
+.section.sidebar {
+  background-color: #ffffff;
+  border-right: 1px solid #e9ecef;
+  padding: 15px;
+}
+
+.section.sidebar h3,
+.section.sidebar h4 {
+  color: #2c3e50;
+  border-bottom: 2px solid #18bc9c;
+  padding-bottom: 8px;
+  margin-bottom: 15px;
+}
+
+.section.sidebar label {
+  font-weight: 500;
+  color: #495057;
+}
+
+/* Value boxes */
+.value-box {
+  border-radius: 8px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.value-box .value {
+  font-size: 2.5em;
+  font-weight: 700;
+}
+
+.value-box .caption {
+  font-size: 1em;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+/* Chart containers */
+.chart-wrapper {
+  background-color: #ffffff;
+  border-radius: 8px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
+  padding: 10px;
+}
+
+.chart-title {
+  font-size: 1.1em;
+  font-weight: 600;
+  color: #2c3e50;
+  margin-bottom: 10px;
+}
+
+/* DataTables styling */
+.dataTables_wrapper {
+  padding: 10px;
+}
+
+table.dataTable thead th {
+  background-color: #2c3e50;
+  color: white;
+  font-weight: 500;
+  border-bottom: none;
+}
+
+table.dataTable.stripe tbody tr.odd {
+  background-color: #f8f9fa;
+}
+
+table.dataTable tbody tr:hover {
+  background-color: #e8f4f8 !important;
+}
+
+/* Buttons */
+.btn-primary {
+  background-color: #18bc9c;
+  border-color: #18bc9c;
+}
+
+.btn-primary:hover {
+  background-color: #128f76;
+  border-color: #128f76;
+}
+
+.btn-sm {
+  padding: 5px 15px;
+  font-size: 0.9em;
+  margin-top: 10px;
+}
+
+/* Download buttons */
+.shiny-download-link {
+  display: inline-block;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+/* Form controls */
+.form-control,
+.selectize-input {
+  border-radius: 4px;
+  border: 1px solid #ced4da;
+}
+
+.form-control:focus,
+.selectize-input.focus {
+  border-color: #18bc9c;
+  box-shadow: 0 0 0 0.2rem rgba(24, 188, 156, 0.25);
+}
+
+/* Slider styling */
+.irs--shiny .irs-bar {
+  background: #18bc9c;
+  border-top: 1px solid #18bc9c;
+  border-bottom: 1px solid #18bc9c;
+}
+
+.irs--shiny .irs-single,
+.irs--shiny .irs-from,
+.irs--shiny .irs-to {
+  background: #18bc9c;
+}
+
+/* Radio buttons and checkboxes */
+.radio label,
+.checkbox label {
+  padding-left: 25px;
+  cursor: pointer;
+}
+
+/* Statistics box styling */
+.stat-box {
+  background-color: #f8f9fa;
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 10px;
+  border-left: 4px solid #18bc9c;
+}
+
+.stat-box h5 {
+  color: #2c3e50;
+  font-size: 0.95em;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+
+.stat-box p {
+  margin-bottom: 3px;
+  font-size: 0.85em;
+  color: #495057;
+}
+
+/* Leaflet map customization */
+.leaflet-container {
+  border-radius: 8px;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 6px;
+}
+
+.leaflet-popup-content {
+  font-size: 0.9em;
+  line-height: 1.5;
+}
+
+.leaflet-popup-content strong {
+  color: #2c3e50;
+}
+
+/* Plotly chart customization */
+.plotly .modebar {
+  top: 5px !important;
+  right: 5px !important;
+}
+
+.js-plotly-plot .plotly .modebar-btn {
+  font-size: 12px;
+}
+
+/* Page tabs */
+.nav-tabs-custom > .nav-tabs > li.active > a {
+  border-top-color: #18bc9c;
+}
+
+/* Horizontal rule */
+hr {
+  border-top: 1px solid #e9ecef;
+  margin: 15px 0;
+}
+
+/* Badge styling */
+.badge {
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 4px;
+}
+
+.badge.bg-success {
+  background-color: #18bc9c !important;
+}
+
+.badge.bg-warning {
+  background-color: #f39c12 !important;
+  color: white;
+}
+
+.badge.bg-danger {
+  background-color: #e74c3c !important;
+}
+
+/* Table styling for About page */
+.table-striped > tbody > tr:nth-of-type(odd) {
+  background-color: #f8f9fa;
+}
+
+.table td,
+.table th {
+  padding: 10px;
+  vertical-align: middle;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .section.sidebar {
+    padding: 10px;
+  }
+
+  .value-box .value {
+    font-size: 1.8em;
+  }
+
+  .chart-wrapper {
+    padding: 5px;
+  }
+
+  .navbar-brand {
+    font-size: 1em;
+  }
+}
+
+/* Print styles */
+@media print {
+  .section.sidebar {
+    display: none;
+  }
+
+  .navbar {
+    display: none;
+  }
+
+  .chart-wrapper {
+    box-shadow: none;
+    border: 1px solid #ddd;
+  }
+}
+
+/* Loading spinner */
+.shiny-busy {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 9999;
+}
+
+.shiny-busy:before {
+  content: '';
+  display: block;
+  width: 50px;
+  height: 50px;
+  border: 4px solid #f3f3f3;
+  border-top: 4px solid #18bc9c;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Progress bar */
+.progress-bar {
+  background-color: #18bc9c;
+}
+
+/* Info panels */
+.info-panel {
+  background-color: #e8f4f8;
+  border: 1px solid #bee5eb;
+  border-radius: 6px;
+  padding: 15px;
+  margin-bottom: 15px;
+}
+
+.info-panel h5 {
+  color: #0c5460;
+  margin-bottom: 10px;
+}
+
+/* Warning panels */
+.warning-panel {
+  background-color: #fff3cd;
+  border: 1px solid #ffc107;
+  border-radius: 6px;
+  padding: 15px;
+  margin-bottom: 15px;
+}
+
+.warning-panel h5 {
+  color: #856404;
+  margin-bottom: 10px;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c1c1c1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a8a8;
+}
+
+/* Tooltip styling */
+.tooltip-inner {
+  background-color: #2c3e50;
+  border-radius: 4px;
+  padding: 8px 12px;
+  font-size: 0.85em;
+}
+
+.tooltip.bs-tooltip-top .arrow::before {
+  border-top-color: #2c3e50;
+}
+
+/* Section headers */
+.section-header {
+  font-size: 1.2em;
+  font-weight: 600;
+  color: #2c3e50;
+  border-bottom: 2px solid #18bc9c;
+  padding-bottom: 10px;
+  margin-bottom: 20px;
+}
+
+/* Card-like containers */
+.card-container {
+  background-color: white;
+  border-radius: 8px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+/* Flex utilities */
+.flex-center {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.flex-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

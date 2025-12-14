@@ -1,0 +1,48 @@
+# R/RStudio files
+.Rhistory
+.RData
+.Rproj.user
+*.Rproj
+
+# Shiny apps
+rsconnect/
+
+# HTML output (regenerated from Rmd)
+*.html
+
+# R package library
+packrat/
+renv/
+.Rprofile
+
+# Environment files
+.env
+.Renviron
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE files
+.vscode/
+.idea/
+
+# Temporary files
+*~
+*.tmp
+*.bak
+
+# Data cache
+cache/
+*.rds
+*.RDS
+
+# Log files
+*.log
+
+# Build directories
+_site/
+docs/
+
+# Docker
+.dockerignore
