@@ -1,168 +1,224 @@
 # USGS Groundwater Monitoring Dashboard
 
-An interactive R flexdashboard for analyzing groundwater monitoring data from the USGS National Water Information System (NWIS). This dashboard demonstrates hydrogeological data analysis skills for professional portfolio applications.
+An interactive R flexdashboard for analyzing groundwater monitoring data from the USGS National Water Information System (NWIS). This dashboard renders as a **static HTML file** that can be shared, hosted on GitHub Pages, or opened locally in any web browser.
 
-![Dashboard Preview](preview.png)
+## Quick Start
 
-## Features
+### Step-by-Step Instructions to Open the Dashboard
+
+#### Step 1: Install R and RStudio
+
+If you don't have R installed:
+1. Download R from: https://cran.r-project.org/
+2. Download RStudio from: https://posit.co/download/rstudio-desktop/
+3. Install both (R first, then RStudio)
+
+#### Step 2: Install Required Packages
+
+Open RStudio and run this command in the Console:
+
+```r
+install.packages(c(
+  "flexdashboard",
+  "crosstalk",
+  "dataRetrieval",
+  "leaflet",
+  "plotly",
+  "DT",
+  "tidyverse",
+  "lubridate",
+  "scales",
+  "viridis",
+  "htmltools",
+  "rmarkdown"
+))
+```
+
+This will take a few minutes. Wait for all packages to install.
+
+#### Step 3: Set Your Working Directory
+
+In RStudio, set the working directory to the folder containing the dashboard files:
+
+**Option A - Using the menu:**
+- Click `Session` → `Set Working Directory` → `Choose Directory...`
+- Navigate to the `USGS-dashboard` folder and click "Open"
+
+**Option B - Using code:**
+```r
+setwd("/path/to/USGS-dashboard")  # Replace with your actual path
+```
+
+#### Step 4: Fetch USGS Data
+
+Run the data fetching script (this downloads real data from USGS):
+
+```r
+source("fetch_data.R")
+```
+
+This will:
+- Connect to USGS servers
+- Download groundwater site information
+- Fetch water level measurements
+- Fetch water quality data
+- Save everything to the `data/` folder
+
+**Note:** This requires an internet connection and may take 2-5 minutes.
+
+#### Step 5: Render the Dashboard
+
+Generate the HTML dashboard:
+
+```r
+rmarkdown::render("groundwater_dashboard.Rmd")
+```
+
+This creates `groundwater_dashboard.html` in the same folder.
+
+#### Step 6: Open the Dashboard
+
+**Option A - From RStudio:**
+- Look in the Files pane (bottom-right)
+- Click on `groundwater_dashboard.html`
+- Click "View in Web Browser"
+
+**Option B - From File Explorer:**
+- Navigate to the USGS-dashboard folder
+- Double-click `groundwater_dashboard.html`
+- It will open in your default web browser
+
+**Option C - From R:**
+```r
+browseURL("groundwater_dashboard.html")
+```
+
+---
+
+## Dashboard Features
 
 ### Page 1: Site Overview
-- Interactive Leaflet map showing monitoring well locations
-- Popup information (well ID, aquifer, depth, coordinates)
-- Summary statistics table
-- Filter controls for aquifer unit and well depth range
-- Downloadable site data (CSV)
+- Interactive Leaflet map with monitoring well locations
+- Crosstalk filters for aquifer and well depth (linked to map & table)
+- Summary statistics value boxes
+- Sortable/searchable data table
 
 ### Page 2: Water Level Analysis
-- Time series hydrographs using Plotly
-- Multi-well comparison overlay
-- Trend analysis with LOESS smoothing
+- Time series hydrographs with range slider
+- Top 10 sites by data coverage
 - Seasonal pattern analysis
 - Annual trend visualization
-- Statistical summary panel
+- Statistics table
 
 ### Page 3: Water Quality
-- Parameter selection (chloride, nitrate, TDS, specific conductance, etc.)
-- Time series concentration plots
-- MCL/guideline reference lines
-- Exceedance summary table
-- Box plot comparisons
-- Piper diagram placeholder (requires major ion data)
+- Chloride, Nitrate, TDS concentration plots
+- EPA MCL/SMCL reference lines
+- Summary statistics table
 
 ### Page 4: Spatial Analysis
 - Potentiometric surface visualization
 - Cross-section view with well construction
-- Flow direction indicators
-- Well density distribution
-- Spatial statistics summary
+- Well density heat map
 
-## Data Source
+---
 
-Data is retrieved in real-time from the **USGS National Water Information System (NWIS)** using the `dataRetrieval` R package.
+## Deployment Options
 
-**Default Focus Area:** Edwards Aquifer, Texas
+### Option 1: Share as HTML File
 
-The Edwards Aquifer is one of the most productive artesian aquifers in the world, supplying water to over 2 million people in south-central Texas.
+The rendered `groundwater_dashboard.html` is self-contained. You can:
+- Email it as an attachment
+- Share via Dropbox/Google Drive
+- Put it on a USB drive
 
-## Installation
+Recipients just double-click to open in any web browser.
 
-### Prerequisites
+### Option 2: GitHub Pages (Free Hosting)
 
-Ensure you have R (≥ 4.0) and RStudio installed on your system.
+1. Create a GitHub repository
 
-### Required Packages
-
-```r
-# Install required packages
-install.packages(c(
-  "flexdashboard",
-  "shiny",
-  "dataRetrieval",
-  "leaflet",
-  "plotly",
-  "dygraphs",
-  "DT",
-  "tidyverse",
-  "sf",
-  "lubridate",
-  "xts",
-  "scales",
-  "viridis",
-  "htmltools"
-))
-```
-
-### Running Locally
-
-1. Clone this repository:
+2. Push your files:
 ```bash
-git clone https://github.com/yourusername/USGS-dashboard.git
-cd USGS-dashboard
+git add .
+git commit -m "Add groundwater dashboard"
+git push origin main
 ```
 
-2. Open `groundwater_dashboard.Rmd` in RStudio
-
-3. Click "Run Document" or use:
-```r
-rmarkdown::run("groundwater_dashboard.Rmd")
-```
-
-## Deployment
-
-### Option 1: shinyapps.io
-
-1. Install the rsconnect package:
-```r
-install.packages("rsconnect")
-```
-
-2. Set up your shinyapps.io account:
-```r
-rsconnect::setAccountInfo(
-  name = "your-account-name",
-  token = "your-token",
-  secret = "your-secret"
-)
-```
-
-3. Deploy:
-```r
-rsconnect::deployApp(
-  appDir = ".",
-  appFiles = c("groundwater_dashboard.Rmd", "styles.css"),
-  appName = "groundwater-dashboard",
-  appTitle = "USGS Groundwater Monitoring Dashboard"
-)
-```
-
-### Option 2: Posit Connect (RStudio Connect)
-
-```r
-rsconnect::deployApp(
-  appDir = ".",
-  server = "your-connect-server.com",
-  account = "your-account"
-)
-```
-
-### Option 3: Docker Deployment
-
-Create a `Dockerfile`:
-
-```dockerfile
-FROM rocker/shiny-verse:latest
-
-RUN R -e "install.packages(c('flexdashboard', 'dataRetrieval', 'leaflet', 'plotly', 'dygraphs', 'DT', 'sf', 'xts', 'scales', 'viridis'))"
-
-COPY . /srv/shiny-server/
-COPY styles.css /srv/shiny-server/
-
-EXPOSE 3838
-
-CMD ["/usr/bin/shiny-server"]
-```
-
-Build and run:
+3. Rename the HTML file to `index.html`:
 ```bash
-docker build -t gw-dashboard .
-docker run -p 3838:3838 gw-dashboard
+mv groundwater_dashboard.html index.html
 ```
 
-## Configuration
+4. Enable GitHub Pages:
+   - Go to repository Settings → Pages
+   - Source: "Deploy from a branch"
+   - Branch: `main` / `root`
+   - Click Save
 
-### Changing the Study Area
+5. Your dashboard will be live at:
+   `https://yourusername.github.io/repository-name/`
 
-To analyze a different aquifer system, modify the configuration section in the .Rmd file:
+### Option 3: Netlify Drop (Easiest)
+
+1. Go to https://app.netlify.com/drop
+2. Drag and drop the entire `USGS-dashboard` folder
+3. Get an instant shareable URL
+
+---
+
+## Refreshing Data
+
+To update with the latest USGS data:
 
 ```r
-# Example: High Plains (Ogallala) Aquifer
-STUDY_COUNTIES <- c("Lubbock", "Hale", "Lamb", "Castro", "Parmer")
+# Re-fetch fresh data from USGS
+source("fetch_data.R")
+
+# Re-render the dashboard
+rmarkdown::render("groundwater_dashboard.Rmd")
+```
+
+---
+
+## Project Structure
+
+```
+USGS-dashboard/
+├── groundwater_dashboard.Rmd    # Main dashboard source
+├── groundwater_dashboard.html   # Rendered dashboard (after Step 5)
+├── fetch_data.R                 # Data fetching script
+├── styles.css                   # Custom CSS styling
+├── README.md                    # This file
+├── data/                        # Cached USGS data (after Step 4)
+│   ├── sites.rds
+│   ├── sites.csv
+│   ├── water_levels.rds
+│   ├── water_levels.csv
+│   ├── water_quality.rds
+│   ├── water_quality.csv
+│   └── summary_stats.rds
+└── .gitignore
+```
+
+---
+
+## Customization
+
+### Change Study Area
+
+Edit `fetch_data.R` to change the region:
+
+```r
+# Example: High Plains (Ogallala) Aquifer in Texas
 STATE_CODE <- "TX"
+EDWARDS_COUNTIES <- c("Lubbock", "Hale", "Lamb", "Castro", "Parmer")
 
-# Example: Massachusetts wells
-STUDY_COUNTIES <- NULL  # Use all counties
+# Example: All of Massachusetts
 STATE_CODE <- "MA"
+EDWARDS_COUNTIES <- NULL  # NULL = all counties
 ```
+
+Then re-run Steps 4-5.
 
 ### Available USGS Parameter Codes
 
@@ -174,75 +230,69 @@ STATE_CODE <- "MA"
 | Nitrate | 00618 | mg/L as N |
 | Total dissolved solids | 70300 | mg/L |
 | Specific conductance | 00095 | µS/cm |
-| Sulfate | 00945 | mg/L |
-| pH | 00400 | standard units |
-
-## Project Structure
-
-```
-USGS-dashboard/
-├── groundwater_dashboard.Rmd    # Main dashboard file
-├── styles.css                   # Custom CSS styling
-├── README.md                    # This file
-└── .gitignore                   # Git ignore file
-```
-
-## Technical Details
-
-### Methodology
-
-1. **Data Retrieval**: Real-time API calls to USGS NWIS using `dataRetrieval` package
-2. **Reactive Framework**: Shiny reactivity for dynamic filtering and updates
-3. **Visualization**: Leaflet for maps, Plotly for interactive charts
-4. **Analysis**:
-   - LOESS smoothing for trend analysis
-   - Monthly/annual aggregation for pattern detection
-   - IDW interpolation for spatial analysis
-
-### Limitations
-
-- Data availability varies by site and time period
-- Large data requests may experience API rate limiting
-- Spatial interpolation accuracy depends on well density
-- Water quality data can be sparse for some parameters
-
-### Performance Considerations
-
-- Site queries are limited to 50 wells for water levels
-- Water quality queries limited to 30 wells
-- Use date filters to reduce data volume
-- Consider caching for production deployments
-
-## Water Quality Standards
-
-The dashboard references EPA drinking water standards:
-
-| Parameter | MCL/SMCL | Type |
-|-----------|----------|------|
-| Chloride | 250 mg/L | SMCL |
-| Nitrate | 10 mg/L as N | MCL |
-| TDS | 500 mg/L | SMCL |
-| Sulfate | 250 mg/L | SMCL |
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Acknowledgments
-
-- **USGS** for providing open access to water data through NWIS
-- **dataRetrieval** package developers (USGS-R team)
-- **Edwards Aquifer Authority** for aquifer information
-- **R/Shiny community** for excellent documentation and packages
-
-## Contact
-
-For questions or suggestions, please open an issue on GitHub.
 
 ---
 
-*This dashboard was created for educational and portfolio demonstration purposes. Data is retrieved in real-time from USGS servers and may be subject to revision.*
+## Troubleshooting
+
+### "Data not found" error
+Run `source("fetch_data.R")` first to download data.
+
+### Package installation errors
+Try installing packages one at a time:
+```r
+install.packages("flexdashboard")
+install.packages("crosstalk")
+# etc.
+```
+
+### USGS API timeout
+The USGS servers can be slow. Try again later or reduce the number of sites in `fetch_data.R`.
+
+### Dashboard won't render
+Check that all packages are installed:
+```r
+required <- c("flexdashboard", "crosstalk", "leaflet", "plotly", "DT",
+              "tidyverse", "lubridate", "scales", "viridis")
+missing <- required[!required %in% installed.packages()[,"Package"]]
+if(length(missing)) install.packages(missing)
+```
+
+---
+
+## Technical Details
+
+### Why Static HTML?
+
+| Shiny Runtime | Static HTML (This Dashboard) |
+|---------------|------------------------------|
+| Requires server | Works offline |
+| Needs shinyapps.io | Any web host or local file |
+| Dynamic data loading | Pre-fetched data |
+| More features | Faster, simpler, portable |
+
+### Interactivity
+
+Static doesn't mean non-interactive! This dashboard uses:
+- **crosstalk** - Links filters across map and table
+- **leaflet** - Full pan/zoom/click maps
+- **plotly** - Hover, zoom, toggle legends
+- **DT** - Sort, search, paginate tables
+
+---
+
+## Data Sources
+
+- [USGS National Water Information System](https://waterdata.usgs.gov/nwis)
+- [USGS dataRetrieval Package](https://doi-usgs.github.io/dataRetrieval/)
+- [Edwards Aquifer Authority](https://www.edwardsaquifer.org/)
+
+---
+
+## License
+
+MIT License - feel free to use, modify, and share.
+
+---
+
+*Created for educational and portfolio demonstration purposes.*

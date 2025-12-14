@@ -7,8 +7,9 @@
 # Shiny apps
 rsconnect/
 
-# HTML output (regenerated from Rmd)
-*.html
+# HTML output - keep for GitHub Pages deployment
+# Uncomment below to ignore HTML files if not deploying
+# *.html
 
 # R package library
 packrat/
