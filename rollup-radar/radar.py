@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Roll-up Radar: spot private-equity roll-ups from newly registered domains.
 
-  python radar.py run                      # yesterday's list -> sheet + report
+  python radar.py run                      # new lists since last run -> sheet + report
   python radar.py run --file domains.txt   # use a list you already have
   python radar.py scan domains.txt         # filter only, no lookups
   python radar.py check guildgaragegroup.com
@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -35,11 +36,27 @@ def _paths(args):
     return out, Path(args.db) if args.db else out / "radar.db"
 
 
-def _finish(db, out: Path):
+def _open(args):
+    """Database (rebuilt from --state when given) and an HTTP client whose
+    cache lives in its own file, so it never ends up in the state dump."""
+    out, db_path = _paths(args)
+    if args.state and Path(args.state).exists():
+        db = store.restore(db_path, args.state)
+        pipeline.log(f"Restored the running sheet from {args.state}")
+    else:
+        db = store.connect(db_path)
+    client = Client(cache=sqlite3.connect(str(out / "cache.db")))
+    return out, db, client
+
+
+def _finish(db, out: Path, args=None):
     n = store.export_csv(db, out / "radar_sheet.csv")
     report.write(db, out / "report.html")
     pipeline.log(f"Sheet: {out / 'radar_sheet.csv'} ({n} rows)")
     pipeline.log(f"Report: {out / 'report.html'}")
+    if args is not None and args.state:
+        store.dump(db, args.state)
+        pipeline.log(f"Saved the running sheet to {args.state}")
 
 
 def _print_top(db, scan_date: str | None = None, n: int = 15):
@@ -59,27 +76,56 @@ def _print_top(db, scan_date: str | None = None, n: int = 15):
         print(f"{r['score'] or 0:>5}  {r['domain']:40} {r['trade']:24} {ev}")
 
 
+def _lists_to_scan(db, client, out: Path, args):
+    """Yield (date, names) for each list to scan.
+
+    With no --date, catch up: every day in the free window (yesterday and the
+    three days before) that has not been scanned yet, oldest first. A missed
+    run is then made up the next day.
+    """
+    if args.date:
+        days = [dt.date.fromisoformat(args.date)]
+    else:
+        yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
+        scanned = {r[0] for r in db.execute("SELECT scan_date FROM scans")}
+        days = [yesterday - dt.timedelta(days=k) for k in range(3, -1, -1)]
+        days = [d for d in days if d.isoformat() not in scanned]
+        if not days:
+            pipeline.log("Every list in the free window is already scanned.")
+    for day in days:
+        try:
+            got, names = pull.download(client, day, save_dir=out / "lists", lookback=0)
+        except Exception as e:
+            pipeline.log(f"No list for {day}: {e}")
+            continue
+        yield got, names
+
+
 def cmd_run(args):
-    out, db_path = _paths(args)
-    db = store.connect(db_path)
-    client = Client(cache=db)
+    out, db, client = _open(args)
+    scanned = []
     if args.file:
         names = pull.load_file(args.file)
-        scan_date = args.date or dt.date.today().isoformat()
-        source = Path(args.file).name
+        batches = [(args.date or dt.date.today().isoformat(), Path(args.file).name, names)]
     else:
-        day = dt.date.fromisoformat(args.date) if args.date else None
-        got, names = pull.download(client, day, save_dir=out / "lists")
-        scan_date, source = got.isoformat(), f"WhoisDS {got.isoformat()}"
-    pipeline.run_scan(
-        db, client, names, scan_date, source, tlds=tuple(args.tlds.split(",")),
-        do_enrich=not args.no_enrich, rdap=not args.no_rdap, edgar=not args.no_edgar,
-        limit=args.limit,
-    )
+        batches = ((d.isoformat(), f"WhoisDS {d.isoformat()}", n)
+                   for d, n in _lists_to_scan(db, client, out, args))
+    for scan_date, source, names in batches:
+        pipeline.run_scan(
+            db, client, names, scan_date, source, tlds=tuple(args.tlds.split(",")),
+            do_enrich=not args.no_enrich, rdap=not args.no_rdap, edgar=not args.no_edgar,
+            limit=args.limit,
+        )
+        scanned.append(scan_date)
     if not args.no_enrich and not args.no_edgar and not args.no_recheck:
         pipeline.recheck(db, client, limit=args.limit)
-    _print_top(db, scan_date)
-    _finish(db, out)
+    for scan_date in scanned:
+        _print_top(db, scan_date)
+    info = store.summary(db, scanned)
+    store.write_summary(info, out / "summary.md")
+    pipeline.log(f"Summary: {out / 'summary.md'}"
+                 f" ({'something new' if info['noteworthy'] else 'nothing new'})")
+    _finish(db, out, args)
 
 
 def cmd_scan(args):
@@ -94,9 +140,7 @@ def cmd_scan(args):
 
 
 def cmd_check(args):
-    out, db_path = _paths(args)
-    db = store.connect(db_path)
-    client = Client(cache=db)
+    out, db, client = _open(args)
     done = pipeline.check_domains(db, client, args.domains, dt.date.today().isoformat())
     for d in done:
         r = db.execute("SELECT * FROM candidates WHERE domain = ?", (d,)).fetchone()
@@ -114,15 +158,14 @@ def cmd_check(args):
             print(f"               {f['url']}")
         for reason in json.loads(r["reasons"] or "[]"):
             print(f"    {reason}")
-    _finish(db, out)
+    _finish(db, out, args)
 
 
 def cmd_recheck(args):
-    out, db_path = _paths(args)
-    db = store.connect(db_path)
-    pipeline.recheck(db, Client(cache=db), args.max_age, args.every, args.min_score, args.limit)
+    out, db, client = _open(args)
+    pipeline.recheck(db, client, args.max_age, args.every, args.min_score, args.limit)
     _print_top(db)
-    _finish(db, out)
+    _finish(db, out, args)
 
 
 def cmd_demo(args):
@@ -140,20 +183,22 @@ def cmd_demo(args):
 
 
 def cmd_report(args):
-    out, db_path = _paths(args)
-    db = store.connect(db_path)
+    out, db, _ = _open(args)
     pipeline.rescore(db)
-    _finish(db, out)
+    _finish(db, out, args)
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", default=str(HERE / "out"), help="output folder (default: ./out)")
     p.add_argument("--db", help="SQLite file (default: <out>/radar.db)")
+    p.add_argument("--state", help="SQL dump to restore the running sheet from before the "
+                                   "command and save it to afterwards (for scheduled runs)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="pull a day's domains, flag, enrich, score, report")
-    r.add_argument("--date", help="list date YYYY-MM-DD (default: newest available)")
+    r.add_argument("--date", help="scan one list date YYYY-MM-DD (default: every unscanned "
+                                  "day of the last four)")
     r.add_argument("--file", help="use a local domain list (.txt or .zip) instead")
     r.add_argument("--tlds", default="com", help="comma list of TLDs to keep (default: com)")
     r.add_argument("--no-enrich", action="store_true", help="skip RDAP and EDGAR lookups")

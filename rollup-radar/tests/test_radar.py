@@ -314,6 +314,9 @@ def test_hot_trades(db):
         store.upsert_candidate(db, match_domain(f"{b}garagegroup.com"), (end - dt.timedelta(days=i)).isoformat())
     store.upsert_candidate(db, match_domain("alphahvacgroup.com"), (end - dt.timedelta(days=20)).isoformat())
     db.commit()
+    assert store.hot_trades(db, until=end.isoformat()) == set()  # under four weeks of history
+    store.upsert_candidate(db, match_domain("bravohvacgroup.com"), (end - dt.timedelta(days=40)).isoformat())
+    db.commit()
     assert store.hot_trades(db, until=end.isoformat()) == {"Garage Door"}
 
 
@@ -343,3 +346,110 @@ def test_report_escapes_script_breakout(db, tmp_path):
     report.write(db, tmp_path / "r.html")
     html = (tmp_path / "r.html").read_text()
     assert "</script><script>alert(1)" not in html
+
+
+# ------------------------------------------------------- scheduled-run state
+
+def test_dump_and_restore_round_trip(db, tmp_path):
+    pipeline.run_scan(db, None, ["guildgaragegroup.com", "summitplumbingholdings.com"],
+                      "2026-12-16", "test", do_enrich=False)
+    store.save_filings(db, "guildgaragegroup.com", [{
+        "adsh": "0000000001-24-000001", "cik": "1", "entity": "GGG I LLC", "match": "initials",
+        "file_date": "2024-03-06", "persons": ["A Person (Promoter)"]}], today="2026-12-16")
+    db.commit()
+    sql = tmp_path / "state" / "radar.sql"
+    store.dump(db, sql)
+    text = sql.read_text()
+    assert "guildgaragegroup.com" in text and "http_cache" not in text
+
+    again = store.restore(tmp_path / "other.db", sql)
+    assert again.execute("SELECT COUNT(*) FROM candidates").fetchone()[0] == 2
+    f = store.load_filings(again, "guildgaragegroup.com")[0]
+    assert f["persons"] == ["A Person (Promoter)"] and f["found_on"] == "2026-12-16"
+
+
+def test_restore_replaces_stale_database(db, tmp_path):
+    pipeline.run_scan(db, None, ["guildgaragegroup.com"], "2026-12-16", "a", do_enrich=False)
+    sql = tmp_path / "radar.sql"
+    store.dump(db, sql)
+    stale = store.connect(tmp_path / "stale.db")
+    pipeline.run_scan(stale, None, ["summitplumbingholdings.com"], "2026-12-01", "b", do_enrich=False)
+    stale.close()
+    fresh = store.restore(tmp_path / "stale.db", sql)
+    assert [r[0] for r in fresh.execute("SELECT domain FROM candidates")] == ["guildgaragegroup.com"]
+
+
+def test_found_on_survives_a_later_save(db):
+    pipeline.run_scan(db, None, ["guildgaragegroup.com"], "2026-12-16", "a", do_enrich=False)
+    filing = {"adsh": "x-1", "cik": "1", "entity": "GGG I LLC", "match": "initials", "file_date": "2024-03-06"}
+    store.save_filings(db, "guildgaragegroup.com", [filing], today="2026-12-01")
+    store.save_filings(db, "guildgaragegroup.com", [{**filing, "amount_sold": 5}], today="2026-12-16")
+    f = store.load_filings(db, "guildgaragegroup.com")[0]
+    assert f["found_on"] == "2026-12-01" and f["amount_sold"] == 5
+
+
+def test_old_database_gets_found_on_column(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    raw = sqlite3.connect(str(path))
+    raw.execute("CREATE TABLE filings (domain TEXT, adsh TEXT, cik TEXT, entity TEXT, match TEXT,"
+                " file_date TEXT, form TEXT, industry TEXT, fund_type TEXT, amount_offered INTEGER,"
+                " amount_sold INTEGER, first_sale TEXT, location TEXT, persons TEXT, url TEXT,"
+                " PRIMARY KEY (domain, adsh))")
+    raw.close()
+    db = store.connect(path)
+    assert "found_on" in {r["name"] for r in db.execute("PRAGMA table_info(filings)")}
+
+
+def test_summary_reports_what_is_new(db, tmp_path):
+    pipeline.run_scan(db, None, ["guildgaragegroup.com", "texasroofinggroup.com"],
+                      "2026-12-16", "test", do_enrich=False)
+    store.save_filings(db, "guildgaragegroup.com", [{
+        "adsh": "a-1", "cik": "1", "entity": "GGG I LLC", "match": "initials", "file_date": "2024-03-06",
+        "fund_type": "Private Equity Fund", "amount_sold": 35_000_000,
+        "url": "https://www.sec.gov/x-index.htm"}], today="2026-12-17")
+    pipeline.rescore(db)
+    info = store.summary(db, ["2026-12-16"], today="2026-12-17")
+    assert info["noteworthy"]
+    assert [f["domain"] for f in info["new_filings"]] == ["guildgaragegroup.com"]
+    assert [c["domain"] for c in info["top_new"]] == ["guildgaragegroup.com"]
+    store.write_summary(info, tmp_path / "summary.md")
+    md = (tmp_path / "summary.md").read_text()
+    assert "GGG I LLC" in md and "$35M" in md and "[filing](https://www.sec.gov/x-index.htm)" in md
+
+
+def test_summary_when_nothing_new(db):
+    info = store.summary(db, [], today="2026-12-17")
+    assert not info["noteworthy"] and info["scans"] == []
+
+
+def _cli(*args):
+    import radar
+    radar.main(list(args))
+
+
+def test_cli_run_catches_up_on_unscanned_days(tmp_path, monkeypatch):
+    yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
+    lists = {
+        yesterday - dt.timedelta(days=2): ["guildgaragegroup.com"],
+        yesterday: ["summitplumbingholdings.com", "bakery.com"],
+    }
+    asked = []
+
+    def fake_download(client, day, save_dir=None, lookback=3):
+        asked.append(day)
+        if day not in lists:
+            raise RuntimeError("not published")
+        return day, lists[day]
+
+    monkeypatch.setattr(pull, "download", fake_download)
+    out, state = tmp_path / "out", tmp_path / "state.sql"
+    _cli("--out", str(out), "--state", str(state), "run", "--no-enrich")
+    assert asked == [yesterday - dt.timedelta(days=k) for k in (3, 2, 1, 0)]
+    assert state.exists() and (out / "summary.md").exists()
+
+    asked.clear()  # second run: the two scanned days are skipped
+    _cli("--out", str(out), "--state", str(state), "run", "--no-enrich")
+    assert asked == [yesterday - dt.timedelta(days=k) for k in (3, 1)]
+    db = store.connect(out / "radar.db")
+    assert db.execute("SELECT COUNT(*) FROM scans").fetchone()[0] == 2

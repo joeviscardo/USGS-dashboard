@@ -136,7 +136,8 @@ EXCLUDE = [
     "outdoors", "indoor", "indoors", "mermaid", "mermaids", "subtitle",
     "commonwealth", "freemasonry", "antiseptic", "trumpets", "puppets",
     "subtree", "entitle", "discomfort", "teambuilding", "bodybuilding",
-    "musclebuilding", "brandbuilding", "wealthbuilding",
+    "musclebuilding", "brandbuilding", "wealthbuilding", "audiencebuilding",
+    "communitybuilding", "relationshipbuilding", "capacitybuilding", "worldbuilding",
 ]
 
 # Brand words platform names lean on. A hit is a mild positive signal.

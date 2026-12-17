@@ -59,8 +59,8 @@ The domain came eight months before the filing. Run every day, the radar would h
 
 | Command | What it does |
 |---|---|
-| `python radar.py run` | Download the newest WhoisDS list, flag, enrich, score, re-check older finds, write the report |
-| `python radar.py run --date 2026-12-15` | A specific day (WhoisDS keeps only the last few days free) |
+| `python radar.py run` | Scan every unscanned WhoisDS list from the last four days, enrich, score, re-check older finds, write the report and `summary.md` |
+| `python radar.py run --date 2026-12-15` | One specific day (WhoisDS keeps only the last few days free) |
 | `python radar.py run --file domain-names.txt` | Use a list you already have (`.txt` or `.zip`) |
 | `python radar.py run --no-enrich` | Filter and score on the name alone, with no lookups |
 | `python radar.py run --limit 25` | Enrich only the 25 best-looking names (faster) |
@@ -70,7 +70,7 @@ The domain came eight months before the filing. Run every day, the radar would h
 | `python radar.py report` | Rebuild the report and CSV from the database |
 | `python radar.py demo` | Build a report from made-up data, offline |
 
-Everything lands in `out/`: `radar.db` (SQLite: the running sheet, filings and a cache of HTTP responses), `radar_sheet.csv`, `report.html`, and the downloaded lists in `out/lists/`.
+Everything lands in `out/`: `radar.db` (SQLite: the running sheet and filings), `cache.db` (cached HTTP responses), `radar_sheet.csv`, `report.html`, `summary.md`, and the downloaded lists in `out/lists/`. Add `--state FILE.sql` to any command to restore the running sheet from a SQL dump first and save it back after (see below).
 
 ## Scoring
 
@@ -97,18 +97,37 @@ The total is clamped to 1 to 10. A row is **verified** once a Form D or a visibl
 All the word lists live in [`rollup_radar/config.py`](rollup_radar/config.py): trades and their spellings, suffixes, platform brand words, place names, corporate registrars, and the exclusion list that stops `liverpoolgroup.com` from counting as a pool company. Edit them freely; the tests in `tests/` will tell you if a change breaks a known case.
 
 ```bash
-python -m pytest tests -q     # 59 offline tests, no network
+python -m pytest tests -q     # 66 offline tests, no network
 ```
 
 ## Running it every day
 
-The list for a day appears shortly after that day ends (UTC). A cron line like this runs it every morning and keeps a dated copy of the report:
+The radar is meant to run daily: names are only useful if you see them the day they're registered, and the weekly EDGAR re-checks only work if the running sheet survives from one day to the next.
 
-```cron
-30 7 * * *  cd /path/to/rollup-radar && RADAR_CONTACT="Your Name you@example.com" python3 radar.py run && cp out/report.html out/report-$(date +\%F).html
+`daily.sh` does one scheduled run on a machine that starts empty each time (a cloud session, a CI job):
+
+```bash
+RADAR_CONTACT="Your Name you@example.com" bash rollup-radar/daily.sh
 ```
 
-A full run with lookups takes a few minutes: requests are rate-limited (SEC allows at most 10 a second; the radar stays well under) and cached in `radar.db`.
+It rebuilds the database from `state/radar.sql`, scans every unscanned list from the last four days (so a missed day is made up the next morning), re-checks older names, then writes and stages:
+
+| File in `state/` | What it is |
+|---|---|
+| `radar.sql` | The running sheet as a plain SQL dump: the state that carries over |
+| `summary.md` | What this run turned up: lists scanned, new Form D matches, best new names |
+| `radar_sheet.csv` | Every name tracked, best evidence first (GitHub shows it as a table) |
+| `report.html` | The full report |
+
+Commit and push those files and tomorrow's run picks up where today's left off. The HTTP cache (`state/cache.db`), the rebuilt database and downloaded lists stay out of git.
+
+On a machine that keeps its files, plain cron works too, without `--state`:
+
+```cron
+30 7 * * *  cd /path/to/rollup-radar && RADAR_CONTACT="Your Name you@example.com" python3 radar.py run
+```
+
+A run takes about a minute per day of lists, rate-limited well under the SEC's 10 requests a second.
 
 There is also [`PROMPT.md`](PROMPT.md), the same workflow written as instructions for an AI agent, if you would rather have Claude run and interpret it.
 

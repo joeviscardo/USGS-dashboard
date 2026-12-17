@@ -1,0 +1,4 @@
+# Rebuilt from radar.sql on every run, or downloaded: not committed.
+*.db
+*.db-journal
+lists/

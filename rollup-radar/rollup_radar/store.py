@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS filings (
     file_date TEXT, form TEXT, industry TEXT, fund_type TEXT,
     amount_offered INTEGER, amount_sold INTEGER, first_sale TEXT,
     location TEXT, persons TEXT, url TEXT,
+    found_on TEXT,                -- the day the radar first saw this filing
     PRIMARY KEY (domain, adsh)
 );
 CREATE INDEX IF NOT EXISTS idx_cand_seen ON candidates(first_seen);
@@ -43,7 +44,33 @@ def connect(path: str | Path) -> sqlite3.Connection:
     db = sqlite3.connect(str(path))
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    cols = {r["name"] for r in db.execute("PRAGMA table_info(filings)")}
+    if "found_on" not in cols:  # databases made before found_on existed
+        db.execute("ALTER TABLE filings ADD COLUMN found_on TEXT")
+    db.commit()
     return db
+
+
+# The running sheet travels between machines (say, a scheduled job that starts
+# in a fresh container each day) as a plain SQL dump: small, diffable text.
+
+def dump(db, path: str | Path):
+    """Write the database as SQL text, leaving out any cached HTTP bodies."""
+    lines = [line for line in db.iterdump() if "http_cache" not in line]
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def restore(db_path: str | Path, sql_path: str | Path) -> sqlite3.Connection:
+    """Rebuild db_path from a dump made by dump(), replacing what was there."""
+    db_path = Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        Path(str(db_path) + suffix).unlink(missing_ok=True)
+    raw = sqlite3.connect(str(db_path))
+    raw.executescript(Path(sql_path).read_text(encoding="utf-8"))
+    raw.close()
+    return connect(db_path)
 
 
 def record_scan(db, scan_date: str, source: str, total: int, flagged: int):
@@ -75,15 +102,24 @@ def save_rdap(db, domain: str, info: dict):
     )
 
 
-def save_filings(db, domain: str, filings: list[dict]):
+_FILING_COLS = ["domain", "adsh", "cik", "entity", "match", "file_date", "form", "industry",
+                "fund_type", "amount_offered", "amount_sold", "first_sale", "location",
+                "persons", "url", "found_on"]
+
+
+def save_filings(db, domain: str, filings: list[dict], today: str | None = None):
+    """Store filings; a filing seen before keeps the day it was first found."""
+    today = today or dt.date.today().isoformat()
+    updates = ", ".join(f"{c} = excluded.{c}" for c in _FILING_COLS[2:-1])
     for f in filings:
         db.execute(
-            """INSERT OR REPLACE INTO filings VALUES
-               (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            f"""INSERT INTO filings ({", ".join(_FILING_COLS)})
+                VALUES ({", ".join("?" * len(_FILING_COLS))})
+                ON CONFLICT(domain, adsh) DO UPDATE SET {updates}""",
             (domain, f["adsh"], f["cik"], f.get("entity"), f["match"], f.get("file_date"),
              f.get("form"), f.get("industry"), f.get("fund_type"), f.get("amount_offered"),
              f.get("amount_sold"), f.get("first_sale"), f.get("location"),
-             json.dumps(f.get("persons") or []), f.get("url")),
+             json.dumps(f.get("persons") or []), f.get("url"), today),
         )
     db.execute("UPDATE candidates SET edgar_checked = ? WHERE domain = ?",
                (dt.date.today().isoformat(), domain))
@@ -166,6 +202,9 @@ def hot_trades(db, until: str | None = None, ratio: float = 2.0, floor: int = 3)
     """Trades whose last 7 days ran at least `ratio`x their weekly pace over
     the 28 days before that (and at least `floor` names)."""
     end = dt.date.fromisoformat(until) if until else dt.date.today()
+    first = db.execute("SELECT MIN(first_seen) FROM candidates").fetchone()[0]
+    if not first or dt.date.fromisoformat(first) > end - dt.timedelta(days=28):
+        return set()  # under four weeks of history: no baseline to spike against
     recent = trade_counts(db, end - dt.timedelta(days=6), end)
     prior = trade_counts(db, end - dt.timedelta(days=34), end - dt.timedelta(days=7))
     return {
@@ -209,3 +248,74 @@ def export_csv(db, path: str | Path):
         w.writeheader()
         w.writerows(rows)
     return len(rows)
+
+
+def _money(v) -> str:
+    if not v:
+        return ""
+    return f"${v / 1e6:,.1f}M".replace(".0M", "M") if v >= 1e6 else f"${v:,.0f}"
+
+
+def _cell(text) -> str:
+    return str(text or "").replace("|", "\\|").replace("\n", " ")
+
+
+def summary(db, scan_dates: list[str], today: str | None = None) -> dict:
+    """What this run turned up: lists scanned, new Form D links, best new names."""
+    today = today or dt.date.today().isoformat()
+    marks = ",".join("?" * len(scan_dates)) or "''"
+    scans = [dict(r) for r in db.execute(
+        f"SELECT * FROM scans WHERE scan_date IN ({marks}) ORDER BY scan_date", scan_dates)]
+    new_filings = []
+    for r in db.execute(
+        """SELECT f.*, c.trade, c.score FROM filings f JOIN candidates c USING (domain)
+           WHERE f.found_on = ? ORDER BY c.score DESC, f.file_date DESC""", (today,)):
+        d = dict(r)
+        d["persons"] = json.loads(d["persons"] or "[]")
+        new_filings.append(d)
+    top_new = [dict(r) for r in db.execute(
+        f"""SELECT * FROM candidates WHERE first_seen IN ({marks}) AND score >= 6
+            ORDER BY score DESC, domain LIMIT 15""", scan_dates)]
+    end = max(scan_dates) if scan_dates else today
+    totals = db.execute(
+        """SELECT COUNT(*) n, SUM(EXISTS (SELECT 1 FROM filings f WHERE f.domain = c.domain)) d
+           FROM candidates c""").fetchone()
+    return {
+        "date": today, "scans": scans, "new_filings": new_filings, "top_new": top_new,
+        "hot": sorted(hot_trades(db, until=end)),
+        "tracked": totals["n"], "with_form_d": totals["d"] or 0,
+        "noteworthy": bool(new_filings or top_new),
+    }
+
+
+def write_summary(info: dict, path: str | Path):
+    out = [f"# Roll-up Radar: {info['date']}", ""]
+    if info["scans"]:
+        for s in info["scans"]:
+            out.append(f"- Scanned the {s['scan_date']} list: {s['total']:,} domains, "
+                       f"{s['flagged']} roll-up-shaped name{'' if s['flagged'] == 1 else 's'}.")
+    else:
+        out.append("- No new domain list this run (already scanned, or not published yet).")
+    out.append(f"- Tracking {info['tracked']} names; {info['with_form_d']} tied to a Form D.")
+    out.append(f"- Trades spiking: {', '.join(info['hot']) if info['hot'] else 'none'}"
+               " (needs four weeks of history).")
+    out += ["", "## New Form D matches", ""]
+    if info["new_filings"]:
+        out += ["| Score | Domain | Trade | Filer | Match | Filed | Amount | Fund type | People | Link |",
+                "|---|---|---|---|---|---|---|---|---|---|"]
+        for f in info["new_filings"]:
+            out.append("| " + " | ".join(_cell(x) for x in (
+                f["score"], f["domain"], f["trade"], f["entity"], f["match"], f["file_date"],
+                _money(f["amount_sold"] or f["amount_offered"]), f["fund_type"] or f["industry"],
+                "; ".join(f["persons"][:3]), f"[filing]({f['url']})" if f["url"] else "")) + " |")
+    else:
+        out.append("None this run.")
+    out += ["", "## Best new names (score 6+)", ""]
+    if info["top_new"]:
+        out += ["| Score | Domain | Trade | Name | Registrar |", "|---|---|---|---|---|"]
+        for c in info["top_new"]:
+            out.append("| " + " | ".join(_cell(x) for x in (
+                c["score"], c["domain"], c["trade"], c["name_guess"], c["registrar"])) + " |")
+    else:
+        out.append("None this run.")
+    Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
