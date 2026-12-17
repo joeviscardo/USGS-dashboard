@@ -1,0 +1,10 @@
+{
+  "objectClassName": "domain",
+  "ldhName": "cindergaragegroup.com",
+  "entities": [
+    {"objectClassName": "entity", "roles": ["registrant"],
+     "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Domain Administrator"], ["org", {}, "text", "Cinder Capital Partners LLC"]]]},
+    {"objectClassName": "entity", "roles": ["technical"],
+     "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "REDACTED FOR PRIVACY"]]]}
+  ]
+}

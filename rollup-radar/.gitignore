@@ -1,0 +1,4 @@
+# Run outputs: the database, sheet, report and downloaded lists
+out/
+__pycache__/
+.pytest_cache/

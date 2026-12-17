@@ -1,0 +1,29 @@
+{
+  "objectClassName": "domain",
+  "ldhName": "CINDERGARAGEGROUP.COM",
+  "events": [
+    {"eventAction": "registration", "eventDate": "2025-03-04T17:22:10Z"},
+    {"eventAction": "expiration", "eventDate": "2026-03-04T17:22:10Z"},
+    {"eventAction": "last changed", "eventDate": "2025-03-04T17:22:11Z"}
+  ],
+  "entities": [
+    {
+      "objectClassName": "entity",
+      "handle": "292",
+      "roles": ["registrar"],
+      "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "MarkMonitor Inc."]]],
+      "entities": [
+        {"objectClassName": "entity", "roles": ["abuse"],
+         "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", ""]]]}
+      ]
+    }
+  ],
+  "nameservers": [
+    {"objectClassName": "nameserver", "ldhName": "NS1.EXAMPLEDNS.NET"},
+    {"objectClassName": "nameserver", "ldhName": "NS2.EXAMPLEDNS.NET"}
+  ],
+  "links": [
+    {"rel": "self", "href": "https://rdap.verisign.com/com/v1/domain/CINDERGARAGEGROUP.COM", "type": "application/rdap+json"},
+    {"rel": "related", "href": "https://rdap.registrar.example/domain/CINDERGARAGEGROUP.COM", "type": "application/rdap+json"}
+  ]
+}

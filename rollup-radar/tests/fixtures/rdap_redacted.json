@@ -1,0 +1,7 @@
+{
+  "objectClassName": "domain",
+  "entities": [
+    {"objectClassName": "entity", "roles": ["registrant"],
+     "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "REDACTED FOR PRIVACY"], ["org", {}, "text", "Domains By Proxy, LLC"]]]}
+  ]
+}

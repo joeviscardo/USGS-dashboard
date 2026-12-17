@@ -1,0 +1,20 @@
+{
+  "took": 12,
+  "hits": {
+    "total": {"value": 3, "relation": "eq"},
+    "hits": [
+      {"_index": "edgar_file", "_id": "0009999001-25-000002:primary_doc.xml",
+       "_source": {"ciks": ["0009999001"], "display_names": ["Cinder Garage Group Holdings LLC  (CIK 0009999001)"],
+                   "root_forms": ["D"], "form": "D", "file_type": "D", "file_date": "2025-09-12",
+                   "adsh": "0009999001-25-000002", "biz_locations": ["Austin, TX"], "inc_states": ["DE"]}},
+      {"_index": "edgar_file", "_id": "0009999002-25-000001:primary_doc.xml",
+       "_source": {"ciks": ["0009999002"], "display_names": ["CGG I LLC  (CIK 0009999002)"],
+                   "root_forms": ["D"], "form": "D", "file_type": "D", "file_date": "2025-06-30",
+                   "adsh": "0009999002-25-000001", "biz_locations": ["Austin, TX"], "inc_states": ["DE"]}},
+      {"_index": "edgar_file", "_id": "0009999003-24-000004:primary_doc.xml",
+       "_source": {"ciks": ["0009999003"], "display_names": ["Unrelated Widget Fund LP  (CIK 0009999003)"],
+                   "root_forms": ["D"], "form": "D", "file_type": "D", "file_date": "2024-11-02",
+                   "adsh": "0009999003-24-000004", "biz_locations": ["Reno, NV"], "inc_states": ["NV"]}}
+    ]
+  }
+}
