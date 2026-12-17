@@ -118,7 +118,9 @@ def filing_urls(cik: str, adsh: str, filename: str = "primary_doc.xml") -> dict:
 def efts_search(client: Client, phrase: str, start: dt.date, end: dt.date) -> list[dict]:
     """EDGAR full-text search for Form D filings containing an exact phrase."""
     q = urllib.parse.urlencode({
-        "q": f'"{phrase}"', "forms": "D,D/A", "dateRange": "custom",
+        # "D" matches by root form, so amendments (D/A) come back too. A
+        # comma list such as "D,D/A" makes EDGAR return nothing at all.
+        "q": f'"{phrase}"', "forms": "D", "dateRange": "custom",
         "startdt": start.isoformat(), "enddt": end.isoformat(),
     })
     data = client.get_json(f"{EFTS_URL}?{q}", ttl=3 * DAY)

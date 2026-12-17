@@ -79,7 +79,8 @@ TRADES = {
                      "contractors", "remodeling", "renovations",
                      "homeimprovement", "kitchenandbath", "cabinets",
                      "countertops"],
-    "Auto Repair": ["autorepair", "automotive", "auto", "collision", "autobody",
+    # Not bare "auto": "<name>autogroup" is nearly always a car dealership.
+    "Auto Repair": ["autorepair", "autocare", "collision", "autobody",
                     "bodyshop", "tire", "tires", "transmission"],
     "Car Wash": ["carwash", "carwashes", "autospa"],
     "Towing": ["towing", "tow"],

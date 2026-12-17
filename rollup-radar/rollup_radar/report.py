@@ -65,9 +65,11 @@ def build_payload(db, sample: bool = False) -> dict:
         "weeks": weeks,
         "trades": trades,
         "hot": sorted(store.hot_trades(db, until=until)),
+        # A "busiest" trade needs at least two names and no tie for first.
         "top_trade": {"trade": top_trade[0], "count": top_trade[1],
                       "prior_weekly": round(prior.get(top_trade[0], 0) / 4, 1)}
-                     if top_trade[1] else None,
+                     if top_trade[1] >= 2 and list(last7.values()).count(top_trade[1]) == 1
+                     else None,
         "candidates": cands,
         "totals": {
             "candidates": len(cands),
@@ -198,7 +200,7 @@ td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .score b { width: 18px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .meter { width: 54px; height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
-.dom { font-weight: 550; word-break: break-all; }
+.dom { font-weight: 550; white-space: nowrap; }
 .muted { color: var(--ink-2); }
 .small { font-size: 12px; }
 .ev-ok { color: var(--good); font-weight: 550; }
@@ -328,8 +330,9 @@ footer p { margin: 0 0 6px; }
     { label: "Domains scanned", value: L ? fmt.format(L.total) : "\u2013", note: L ? "on " + longDate(L.scan_date) : "" },
     { label: "Flagged", value: L ? fmt.format(L.flagged) : "\u2013", note: L ? "roll-up-shaped names that day" : "" },
     { label: "Tied to a Form D", value: fmt.format(D.totals.form_d), note: "of " + fmt.format(D.totals.candidates) + " names tracked" },
-    { label: "Busiest trade, last 7 days", value: D.top_trade ? D.top_trade.trade : "\u2013",
-      note: D.top_trade ? D.top_trade.count + " new names, vs " + D.top_trade.prior_weekly + " a week over the 4 weeks before" : "" }
+    { label: "Busiest trade, last 7 days", value: D.top_trade ? D.top_trade.trade : "None stands out",
+      note: D.top_trade ? D.top_trade.count + " new names, vs " + D.top_trade.prior_weekly + " a week over the 4 weeks before"
+                        : "no single trade has 2+ new names" }
   ];
   tiles.forEach(function (t) {
     $("tiles").appendChild(el("div", { cls: "tile" }, [

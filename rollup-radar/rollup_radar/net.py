@@ -108,8 +108,9 @@ class Client:
                 retryable = e.code in (429, 500, 502, 503, 504)
                 if not retryable or attempt == self.retries:
                     raise HttpError(url, e.code, e.read()[:500].decode("utf-8", "replace")) from None
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
-                if attempt == self.retries:
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                # A proxy or firewall refusing the host won't change on retry.
+                if attempt == self.retries or "403" in str(getattr(e, "reason", e)):
                     raise
             time.sleep(delay)
             delay *= 2

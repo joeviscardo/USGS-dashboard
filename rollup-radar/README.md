@@ -37,6 +37,24 @@ To preview the report without going online:
 python radar.py demo          # made-up data, bannered as such -> out/demo/report.html
 ```
 
+## Example
+
+The pattern the radar looks for, checked live against public records:
+
+```
+$ python radar.py check guildgaragegroup.com
+
+guildgaragegroup.com  score 9/10  (verified)
+  name guess : Guild Garage Group  (initials GGG)
+  registered : 2023-07-09 via GoDaddy.com, LLC
+  registrant : redacted
+  Form D     : GGG I LLC (initials match) filed 2024-03-06, $35,000,000, Private Equity Fund
+               (plus the three executives and promoters named in the filing)
+               https://www.sec.gov/Archives/edgar/data/2013182/000101359424000253/0001013594-24-000253-index.htm
+```
+
+The domain came eight months before the filing. Run every day, the radar would have flagged the name the day it was registered, then picked up the Form D on a weekly re-check.
+
 ## Commands
 
 | Command | What it does |
@@ -100,7 +118,9 @@ There is also [`PROMPT.md`](PROMPT.md), the same workflow written as instruction
 - **Most registrants are redacted.** RDAP still gives the registrar and date, but the owner usually stays hidden. EDGAR is where the real evidence comes from.
 - **The filing trails the domain.** A name flagged today will rarely have a Form D yet. The weekly re-check keeps looking for a year.
 - **Coined brands aren't split into words.** `bluesky` stays one word, so a filer called "Blue Sky Garage Group" is only found if EDGAR matches the initials.
-- **The WhoisDS free list** covers the last few days and the main TLDs. A missed day is gone unless you pay for their archive.
+- **The WhoisDS free list** holds at most 70,000 names a day (a sample, not every registration) and only the last few days. A missed day is gone unless you pay for their archive.
+- **Registrant lookups need the registrar's RDAP server**, which differs by registrar (rdap.godaddy.com, rdap.cloudflare.com...). On a locked-down network that only allows the registry (rdap.verisign.com), you still get the date and registrar, just not the registrant.
+- **"Auto group" is skipped on purpose.** Those are nearly always car dealerships.
 
 ## Responsible use
 

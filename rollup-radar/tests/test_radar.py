@@ -226,7 +226,7 @@ def test_efts_search_parses_hits():
     assert hits[0]["adsh"] == "0009999001-25-000002"
     assert hits[0]["filename"] == "primary_doc.xml"
     q = client.calls[0]
-    assert "forms=D%2CD%2FA" in q and "%22Cinder+Garage%22" in q
+    assert "forms=D&" in q and "%22Cinder+Garage%22" in q
 
 
 def test_edgar_lookup_end_to_end():
