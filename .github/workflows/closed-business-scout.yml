@@ -1,0 +1,73 @@
+name: Closed-business scout
+
+# Nightly scan. Needs a repository secret named GOOGLE_PLACES_API_KEY;
+# without it the job logs a warning and exits cleanly.
+# Scheduled runs only fire from the default branch.
+
+on:
+  schedule:
+    - cron: "17 9 * * *"   # 09:17 UTC, roughly 3-4am US Central
+  workflow_dispatch:
+    inputs:
+      include_existing:
+        description: "Also treat stores that are already closed as closures"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: closed-business-scout
+  cancel-in-progress: false
+
+jobs:
+  scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: closed-business-scout
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The scan history (which stores were open last night) lives in data/scout.db.
+      - name: Restore scan history
+        uses: actions/cache/restore@v4
+        with:
+          path: closed-business-scout/data
+          key: scout-db-${{ github.run_id }}
+          restore-keys: scout-db-
+
+      - name: Run scout
+        env:
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
+          INCLUDE_EXISTING: ${{ inputs.include_existing }}
+        run: |
+          if [ -z "$GOOGLE_PLACES_API_KEY" ]; then
+            echo "::warning::Add a GOOGLE_PLACES_API_KEY repository secret to enable the closed-business scout."
+            exit 0
+          fi
+          args=""
+          if [ "$INCLUDE_EXISTING" = "true" ]; then args="--include-existing-closures"; fi
+          python scout.py run $args
+          { echo '```'; python scout.py status; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save scan history
+        if: always() && hashFiles('closed-business-scout/data/scout.db') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: closed-business-scout/data
+          key: scout-db-${{ github.run_id }}
+
+      - name: Upload leads
+        if: always() && hashFiles('closed-business-scout/out/leads.csv') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: leads-${{ github.run_number }}
+          path: closed-business-scout/out/
+          retention-days: 30

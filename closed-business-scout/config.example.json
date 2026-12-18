@@ -1,0 +1,48 @@
+{
+  "_readme": "Copy to config.json and edit. Keys starting with _ are ignored. See README.md for every option.",
+
+  "radius_miles": 1.0,
+  "confirm_scans": 1,
+  "skip_moved": true,
+  "max_api_calls_per_run": 400,
+
+  "watches": [
+    {
+      "name": "starbucks-austin",
+      "city": "Austin, TX",
+      "chain": "Starbucks",
+      "competitor_types": ["coffee_shop", "cafe"],
+      "category_noun": "coffee shop"
+    },
+    {
+      "_note": "Any chain works. Flip enabled to true to watch Walgreens closures and pitch independent pharmacies.",
+      "enabled": false,
+      "name": "walgreens-austin",
+      "city": "Austin, TX",
+      "chain": "Walgreens",
+      "competitor_types": ["pharmacy", "drugstore"],
+      "category_noun": "pharmacy",
+      "exclude_chains": ["CVS", "Walmart", "H-E-B", "Costco", "Sam's Club", "Kroger", "Randalls", "Target", "Rite Aid", "Amazon Pharmacy"]
+    }
+  ],
+
+  "chain_blocklist": [
+    "Starbucks", "Dunkin", "Dunkin Donuts", "Peet's Coffee", "Tim Hortons", "Dutch Bros", "Caribou Coffee",
+    "Costa Coffee", "Biggby Coffee", "Scooter's Coffee", "The Coffee Bean & Tea Leaf", "Philz Coffee",
+    "Blue Bottle Coffee", "La Colombe", "Black Rifle Coffee", "7 Brew", "Ziggi's Coffee", "Summer Moon",
+    "PJ's Coffee", "Human Bean", "Black Rock Coffee", "Bluestone Lane", "Joe & The Juice", "Pret A Manger",
+    "Panera Bread", "McDonald's", "McCafe", "Krispy Kreme", "Shipley Do-Nuts", "Einstein Bros",
+    "Bruegger's", "Corner Bakery", "Paris Baguette", "Tous les Jours", "85C Bakery", "Barnes & Noble",
+    "Kung Fu Tea", "Gong Cha", "Sharetea", "Boba Guys", "Tropical Smoothie Cafe", "Smoothie King",
+    "Jamba", "Saxbys", "Gregorys Coffee", "Gloria Jean's"
+  ],
+
+  "pitch": {
+    "sender_name": "Your Name",
+    "agency": "Your Agency",
+    "sender_address": "123 Main St, Austin, TX 78701",
+    "setup_fee": 600,
+    "monthly_fee": 350,
+    "min_ad_budget": 1000
+  }
+}
